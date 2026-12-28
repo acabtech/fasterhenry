@@ -5458,3 +5458,47 @@ fn oversized_plane_meshes_are_rejected_before_allocating_cells() {
         "{error}"
     );
 }
+
+#[test]
+fn contact_directive_accepts_whitespace_around_equals() {
+    let spaced = "* c\n.units mm\n.default sigma=5.8e4\n\
+                  Gp x1=0 y1=0 z1=0 x2=10 y2=0 z2=0 x3=10 y3=10 z3=0 thick=0.04 seg1=2 seg2=2\n\
+                  N1 x=5 y=5 z=0.02\nN2 x=5 y=5 z=1\n.external N1 N2\n\
+                  .freq fmin=1e6 fmax=1e6 ndec=1\n\
+                  .contact Gp 2 2 8 8 nx = 4 ny= 4 ratio = 2\n.end\n";
+    let tight = spaced.replace("nx = 4 ny= 4 ratio = 2", "nx=4 ny=4 ratio=2");
+    let a = parse_with_options(spaced, ParseOptions::default()).unwrap();
+    let b = parse_with_options(&tight, ParseOptions::default()).unwrap();
+    assert_eq!(a, b);
+}
+
+#[test]
+fn extent_plane_validates_thickness_tilt_and_spaced_fields() {
+    let base = |g: &str| {
+        format!(
+            "* e\n.units mm\n.default sigma=5.8e4\n\
+                 N1 x=5 y=3 z=1\nN2 x=5 y=3 z=2\n.external N1 N2\n\
+                 .freq fmin=1e6 fmax=1e6 ndec=1\n{g}\n.end\n"
+        )
+    };
+    let zero_t =
+        parse_with_options(&base("Gp 0 0 0 10 0 6 0"), ParseOptions::default()).unwrap_err();
+    assert!(zero_t.message.contains("thickness > 0"), "{zero_t}");
+    assert_eq!(zero_t.line, 8);
+    let tilted =
+        parse_with_options(&base("Gp 0 0 0.1 10 6 0 0.04"), ParseOptions::default()).unwrap_err();
+    assert!(tilted.message.contains("flat top surface"), "{tilted}");
+    let spaced = base("Gp 0 0 0 10 6 0 0.04 sigma = 5.8e7 nx = 5 ny= 3");
+    let tight = spaced.replace("sigma = 5.8e7 nx = 5 ny= 3", "sigma=5.8e7 nx=5 ny=3");
+    assert_eq!(
+        parse_with_options(&spaced, ParseOptions::default()).unwrap(),
+        parse_with_options(&tight, ParseOptions::default()).unwrap()
+    );
+    // Spaced sigma and rho on the same extent G must still be caught.
+    let both = parse_with_options(
+        &base("Gp 0 0 0 10 6 0 0.04 sigma = 5.8e7 rho = 0.0172"),
+        ParseOptions::default(),
+    )
+    .unwrap_err();
+    assert!(both.message.contains("both sigma= and rho="), "{both}");
+}

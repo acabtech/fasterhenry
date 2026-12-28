@@ -943,14 +943,15 @@ fn parse_field(token: &str, line: usize) -> Result<(String, String), ParseError>
 
 /// Rejoins `<field>=<value>` assignments that whitespace split apart:
 /// `k = v`, `k= v` and `k =v` all become the one token `k=v`, as on `G`
-/// lines (issue #141). The head word (`tokens[0]`) is never joined. A
+/// lines (issue #141). Tokens before `first_field` (head words and
+/// positional arguments) are never joined. A
 /// dangling `k=` with no value before the end of the statement is left as
 /// it is, so [`parse_field`] still reports it by name; so is a `k=` followed
 /// by another assignment (`x= y=0`), rather than swallowing it.
-fn join_assignments(tokens: &[&str]) -> Vec<String> {
+fn join_assignments(tokens: &[&str], first_field: usize) -> Vec<String> {
     let mut joined: Vec<String> = Vec::with_capacity(tokens.len());
     for (index, &token) in tokens.iter().enumerate() {
-        if index >= 2 {
+        if index >= first_field {
             let last = joined.last_mut().expect("the head word was pushed");
             // `k=` waiting for its value, and this token is a plain value.
             if last.ends_with('=') && last.matches('=').count() == 1 && !token.contains('=') {
@@ -1450,7 +1451,7 @@ impl DeckBuilder {
         let tokens: &[&str] = if matches!(keyword.as_str(), ".default" | ".freq")
             || matches!(keyword.chars().next(), Some('n' | 'e'))
         {
-            joined = join_assignments(tokens);
+            joined = join_assignments(tokens, 2);
             joined_refs = joined.iter().map(String::as_str).collect();
             &joined_refs
         } else {
@@ -1736,7 +1737,7 @@ impl DeckBuilder {
                 ),
             )
         };
-        if tokens[1].eq_ignore_ascii_case("all") {
+        if tokens[1] == "all" {
             if tokens.len() != 2 {
                 return Err(err(
                     number,
@@ -1813,7 +1814,8 @@ impl DeckBuilder {
         }
         let mut cells = [2usize; 2];
         let mut ratio = 2.0f64;
-        for token in &tokens[6..] {
+        let joined = join_assignments(tokens, 6);
+        for token in &joined[6..] {
             let (key, raw_value) = parse_field(token, number)?;
             match key.as_str() {
                 "nx" => cells[0] = parse_count(&raw_value, "nx", number)?,
@@ -2129,8 +2131,10 @@ impl DeckBuilder {
         let mut ny = 1usize;
         let mut nhinc = 1usize;
         let mut sigma = self.defaults.sigma;
-        one_conductivity(&tokens[8..], number)?;
-        for token in &tokens[8..] {
+        let joined = join_assignments(tokens, 8);
+        let fields: Vec<&str> = joined[8..].iter().map(String::as_str).collect();
+        one_conductivity(&fields, number)?;
+        for token in &fields {
             let (key, raw_value) = parse_field(token, number)?;
             let value = parse_value(&key, &raw_value, factor, number)?;
             match key.as_str() {
@@ -2158,12 +2162,29 @@ impl DeckBuilder {
                 format!("ground plane '{head}' needs nx and ny >= 1 (got nx={nx}, ny={ny})"),
             ));
         }
+        if thickness <= 0.0 {
+            return Err(err(
+                number,
+                format!(
+                    "ground plane '{head}' needs a thickness > 0 (got thickness={thickness} metres)"
+                ),
+            ));
+        }
+        if z1 != z2 {
+            return Err(err(
+                number,
+                format!(
+                    "ground plane '{head}' needs a flat top surface (z1 and z2 equal, got z1 and z2 differing by {} metres); rotated or tilted planes are not supported",
+                    z1 - z2
+                ),
+            ));
+        }
         self.planes.push(PlaneSpec {
             name: head.to_string(),
             plane: GroundPlane {
                 lo: [x1.min(x2), y1.min(y2)],
                 hi: [x1.max(x2), y1.max(y2)],
-                z_top: z1.max(z2),
+                z_top: z1,
                 thickness,
                 nx,
                 ny,

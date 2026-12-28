@@ -729,6 +729,14 @@ eb nb1 nb2 group=right
 /// all-pairs assembly, bit for bit; a declared clique is too; only an
 /// undeclared pair is truncated.
 #[test]
+fn couples_all_keyword_is_exact_case_so_group_all_can_be_named() {
+    let deck = two_trace_deck(".couples ALL").replace("group=left", "group=ALL");
+    let parsed = read_inputs_from_text(&deck).expect(".couples ALL names group ALL");
+    assert!(!parsed.coupling.is_all_pairs());
+    assert!(!parsed.coupling.couples("ALL", "right"));
+}
+
+#[test]
 fn couples_directive_truncates_only_undeclared_pairs() {
     let default = read_inputs_from_text(&two_trace_deck("")).expect("deck parses");
     assert!(
