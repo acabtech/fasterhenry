@@ -93,8 +93,9 @@ jobs:
   deploy:
     name: Deploy to Cloudflare Pages
     needs: [build, e2e]
-    # main only; a pull request never deploys.
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    # main on the canonical repo only; a pull request or a mirror never
+    # deploys to production fasterhenry.org (mirrors lack the Cloudflare secrets).
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.repository == '2AMLogic/fasterhenry'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
