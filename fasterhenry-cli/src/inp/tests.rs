@@ -5502,3 +5502,74 @@ fn extent_plane_validates_thickness_tilt_and_spaced_fields() {
     .unwrap_err();
     assert!(both.message.contains("both sigma= and rho="), "{both}");
 }
+
+#[test]
+fn contact_directive_marks_plane_nonuniform_for_compat_landing() {
+    let text = |pos: &str| {
+        format!(
+            "* directive refined\n.units mm\n.default sigma=5.8e4\n\
+                 G1 x1=0 y1=0 z1=0 x2=12 y2=0 z2=0 x3=12 y3=7 z3=0 thick=0.2 seg1=4 seg2=2\n\
+                 .contact G1 0.5 0.5 2.5 2.5 nx=8 ny=8 ratio=2\n\
+                 N1 x={pos} y=0.05 z=0.1\nNsky x=20 y=0 z=5\n.external N1 Nsky\n\
+                 .freq fmin=1e6 fmax=1e6 ndec=1\n.end\n"
+        )
+    };
+    // Without .contact the plane is uniform seg1/seg2; native and compat agree.
+    let uniform = text("2.6").replace(".contact G1 0.5 0.5 2.5 2.5 nx=8 ny=8 ratio=2\n", "");
+    let u_nat = parse_with_options(&uniform, ParseOptions::default()).unwrap();
+    let u_cmp = parse_compat(&uniform).unwrap();
+    assert_eq!(u_nat.ports[0].positive, u_cmp.ports[0].positive);
+
+    // Adding .contact refines the mesh, so compat lands the footprint point
+    // on a grid-intersection representative rather than a cell centre.
+    let with = text("2.6");
+    let c_nat = parse_with_options(&with, ParseOptions::default()).unwrap();
+    let c_cmp = parse_compat(&with).unwrap();
+    assert_ne!(c_nat.ports[0].positive, c_cmp.ports[0].positive);
+}
+
+#[test]
+fn compat_contact_area_anchors_on_the_pads_own_equipotential_node() {
+    let gp = fasterhenry::plane::GroundPlane {
+        lo: [0.0, 0.0],
+        hi: [0.012, 0.007],
+        z_top: 1e-4,
+        thickness: 2e-4,
+        nx: 4,
+        ny: 2,
+        sigma: 5.8e7,
+        holes: vec![],
+        // Fine refinement OUTSIDE the 3..6 mm coarse cell C, near its x=3 mm edge.
+        contacts: vec![fasterhenry::plane::ContactRegion::new(
+            [0.0002, 0.0001],
+            [0.0012, 0.0011],
+            [8, 4],
+            1.5,
+        )],
+        equipotentials: vec![fasterhenry::plane::Equipotential::centred(
+            [0.0045, 0.00175],
+            [0.003, 0.0035],
+        )],
+    };
+    let mut geom = fasterhenry::geometry::Geometry::new();
+    let centres = gp.build_into(&mut geom).unwrap();
+    let pad = gp.equipotential_node(&centres, 0).unwrap().unwrap();
+    let plane = PlaneSpec {
+        name: "G1".into(),
+        plane: gp,
+        nhinc: 1,
+        bar_width: [None, None],
+        nonuniform: true,
+        line: 4,
+    };
+    let node = PlaneNodeSpec {
+        slot: 0,
+        plane: 0,
+        equipotential: Some(0),
+        position: [0.0045, 0.00175, 0.0],
+        line: 5,
+    };
+    let planes = [(&plane, centres)];
+    let landed = contact_area_node(&planes, node, 0, true, Some(&mut geom)).unwrap();
+    assert_eq!(landed, pad);
+}

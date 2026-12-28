@@ -661,7 +661,8 @@ struct PlaneSpec {
     /// `[x-directed bars, y-directed bars]`, metres (`None`: full width).
     bar_width: [Option<f64>; 2],
     /// Whether the plane's mesh is nonuniform (`file=NONE`,
-    /// `contact initial_grid` or any `contact` refinement/tie clause).
+    /// `contact initial_grid` or any `contact` refinement/tie clause, or a
+    /// `.contact` directive on the plane).
     /// Only read under `--fasthenry-compat` (issue acabtech#10).
     nonuniform: bool,
     /// Physical line of the `G` statement that declared this plane.
@@ -1846,6 +1847,10 @@ impl DeckBuilder {
             cells,
             ratio,
         ));
+        // A `.contact` directive grades the mesh just like an inline
+        // `contact` clause, so `--fasthenry-compat` landing must treat the
+        // plane as nonuniform too.
+        plane.nonuniform = true;
         Ok(())
     }
 
@@ -2508,16 +2513,26 @@ fn contact_area_node(
                 ),
             ));
         };
+        // Anchor on the rectangle's own live-cell equipotential node when
+        // one exists so the port is always joined to the pad metal, never
+        // only to outside neighbour cells that happened to represent a
+        // boundary intersection; still tie the caught intersection
+        // representatives together with it.
+        let pad_node = spec
+            .plane
+            .equipotential_node(centres, index)
+            .map_err(|error| err(node.line, error.to_string()))?;
+        let root = pad_node.unwrap_or(first);
         if let Some(geometry) = geometry {
-            for &other in &candidates[1..] {
-                if other != first {
+            for &other in &candidates {
+                if other != root {
                     geometry
-                        .add_tie(first, other)
+                        .add_tie(root, other)
                         .map_err(|error| err(node.line, error.to_string()))?;
                 }
             }
         }
-        return Ok(first);
+        return Ok(root);
     }
     spec.plane
         .equipotential_node(centres, index)
