@@ -247,7 +247,17 @@ fn axpy<T: ComplexField<RealField = f64> + Copy>(a: T, x: &[T], y: &mut [T]) {
 
 /// Euclidean norm, scaled against overflow and underflow.
 fn norm<T: ComplexField<RealField = f64> + Copy>(v: &[T]) -> f64 {
-    let scale = v.iter().fold(0.0_f64, |m, e| m.max(e.modulus()));
+    // `f64::max` ignores NaN, so folding plain `max` would turn an all-NaN
+    // (or zero-and-NaN) residual into `scale == 0.0` and report `0 <= target`
+    // as convergence. Propagate any NaN to `scale` instead.
+    let mut scale = 0.0_f64;
+    for e in v {
+        let m = e.modulus();
+        if m.is_nan() {
+            return f64::NAN;
+        }
+        scale = scale.max(m);
+    }
     if scale == 0.0 || !scale.is_finite() {
         return scale;
     }
@@ -412,6 +422,26 @@ mod tests {
         assert!(!outcome.converged);
         assert_eq!(outcome.iterations, 3);
         assert!(outcome.relative_residual < 1.0);
+    }
+
+    #[test]
+    fn nan_residual_is_not_reported_as_converged() {
+        // An operator that returns NaNs must exhaust into non-convergence,
+        // never a `converged: true` outcome with `relative_residual == 0`.
+        let mut x = vec![0.0_f64; 4];
+        let outcome = gmres(
+            |v: &[f64]| vec![f64::NAN; v.len()],
+            |v| v.to_vec(),
+            &[1.0, 0.0, 0.0, 0.0],
+            &mut x,
+            &GmresParams::default(),
+        );
+        assert!(!outcome.converged);
+        assert!(outcome.relative_residual.is_nan());
+
+        // Mixed zero / NaN entries take the same path (f64::max would skip NaN).
+        let mixed = norm(&[0.0_f64, f64::NAN]);
+        assert!(mixed.is_nan());
     }
 
     #[test]

@@ -373,7 +373,11 @@ impl PfftOperator {
             }
         };
         let grid = Grid::new(lo, hi, spacing, order + 1);
-        let padded: usize = grid.dims.iter().map(|&d| fft::padded_size(d)).product();
+        let padded: usize = grid
+            .dims
+            .iter()
+            .map(|&d| fft::padded_size(d))
+            .fold(1usize, usize::saturating_mul);
         if padded > MAX_FFT_POINTS || grid.len() > u32::MAX as usize {
             return Err(PfftError::GridTooLarge {
                 points: padded,

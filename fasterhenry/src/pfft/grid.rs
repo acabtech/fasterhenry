@@ -68,8 +68,15 @@ impl Grid {
         for (axis, dim) in dims.iter_mut().enumerate() {
             let span = (hi[axis] - origin[axis]) / spacing;
             // The last stencil plane of a point at `span` is at most
-            // `⌊span + m/2⌋`; one more plane absorbs rounding.
-            *dim = (span + 0.5 * stencil as f64).floor() as usize + 2;
+            // `⌊span + m/2⌋`; one more plane absorbs rounding. Clamp before
+            // the float-to-usize cast and `+ 2` so an extreme spacing cannot
+            // saturate at `usize::MAX` and overflow `+ 2` (debug panic or
+            // wrapped release dims that bypass the `MAX_FFT_POINTS` check).
+            // Any dimension this large is rejected by `PfftOperator::new`.
+            let planes = (span + 0.5 * stencil as f64)
+                .floor()
+                .min(4.0 * super::MAX_FFT_POINTS as f64);
+            *dim = planes.max(0.0) as usize + 2;
         }
         Self {
             origin,
@@ -81,7 +88,9 @@ impl Grid {
 
     /// Total number of grid points.
     pub(crate) fn len(&self) -> usize {
-        self.dims.iter().product()
+        self.dims
+            .iter()
+            .fold(1usize, |acc, &d| acc.saturating_mul(d))
     }
 
     /// Linear index of grid point `(i, j, k)`; `k` varies fastest.
@@ -99,7 +108,7 @@ impl Grid {
         // Rounding can only push a point on the boundary one plane out; an
         // off-centre stencil is still an exact interpolant, just a slightly
         // less accurate one.
-        let first = first.min(self.dims[axis] - m);
+        let first = first.min(self.dims[axis].saturating_sub(m));
         let t = u - first as f64;
         for (k, weight) in weights.iter_mut().enumerate().take(m) {
             let mut value = 1.0;

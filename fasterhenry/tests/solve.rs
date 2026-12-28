@@ -1051,6 +1051,22 @@ fn filament_count_of_an_empty_geometry_is_zero() {
 }
 
 #[test]
+fn filament_count_reports_overflow_instead_of_panicking() {
+    let (geometry, _, _) = coupled_structure();
+    let overflow = Discretization::uniform(usize::MAX, 2).filament_count(&geometry);
+    assert!(matches!(
+        overflow,
+        Err(SolveError::Discretize {
+            segment: 0,
+            source: fasterhenry::filament::DiscretizeError::Overflow { .. }
+        })
+    ));
+    assert!(Discretization::graded(usize::MAX, 2, 1.5)
+        .filament_count(&geometry)
+        .is_err());
+}
+
+#[test]
 fn filament_count_validates_grading_even_for_an_empty_geometry() {
     let empty = geometry(&[], &[]);
     assert!(matches!(

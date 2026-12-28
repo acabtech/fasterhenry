@@ -571,28 +571,47 @@ impl Discretization {
     ///
     /// # Errors
     ///
-    /// [`SolveError::InvalidGrading`] for an out-of-range grading parameter
-    /// and [`SolveError::Mesh`] for a per-segment discretization of the wrong
-    /// length, exactly as assembly would report them.
+    /// [`SolveError::InvalidGrading`] for an out-of-range grading parameter,
+    /// [`SolveError::Mesh`] for a per-segment discretization of the wrong
+    /// length, and [`SolveError::Discretize`] (`DiscretizeError::Overflow`)
+    /// when a per-segment `nw * nh` overflows `usize`, exactly as assembly
+    /// would report them. Totals that overflow `usize` saturate at
+    /// `usize::MAX` rather than wrapping.
     pub fn filament_count(&self, geometry: &Geometry) -> Result<usize, SolveError> {
         let segment_count = geometry.segment_count();
         self.validate(segment_count)?;
         if segment_count == 0 {
             return Ok(0);
         }
-        Ok(match self {
-            Self::Uniform(s) => segment_count * (s.nw * s.nh),
-            Self::PerSegment(list) => list.iter().map(|s| s.nw * s.nh).sum(),
-            Self::PerSegmentGraded(list) => list.iter().map(|g| g.nw * g.nh).sum(),
-            Self::Graded(g) => segment_count * (g.nw * g.nh),
-            Self::SkinDepth(g) => geometry
-                .segments()
-                .map(|s| {
-                    let grid = g.grid(&s);
-                    grid.nw * grid.nh
-                })
-                .sum(),
-        })
+        let per_segment = |nw: usize, nh: usize, segment: usize| {
+            nw.checked_mul(nh).ok_or(SolveError::Discretize {
+                segment,
+                source: DiscretizeError::Overflow { nw, nh },
+            })
+        };
+        fn sum_counts(
+            mut items: impl Iterator<Item = Result<usize, SolveError>>,
+        ) -> Result<usize, SolveError> {
+            items.try_fold(0usize, |total, item| Ok(total.saturating_add(item?)))
+        }
+        match self {
+            Self::Uniform(s) => sum_counts((0..segment_count).map(|_| per_segment(s.nw, s.nh, 0))),
+            Self::PerSegment(list) => sum_counts(
+                list.iter()
+                    .enumerate()
+                    .map(|(i, s)| per_segment(s.nw, s.nh, i)),
+            ),
+            Self::PerSegmentGraded(list) => sum_counts(
+                list.iter()
+                    .enumerate()
+                    .map(|(i, g)| per_segment(g.nw, g.nh, i)),
+            ),
+            Self::Graded(g) => sum_counts((0..segment_count).map(|_| per_segment(g.nw, g.nh, 0))),
+            Self::SkinDepth(g) => sum_counts(geometry.segments().enumerate().map(|(i, seg)| {
+                let grid = g.grid(&seg);
+                per_segment(grid.nw, grid.nh, i)
+            })),
+        }
     }
 
     /// The upfront checks shared by [`Self::filament_count`] and assembly.

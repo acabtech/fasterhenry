@@ -75,13 +75,13 @@ pub(crate) fn smooth_size(n: usize) -> usize {
         if r == 1 {
             return m;
         }
-        m += 1;
+        m = m.saturating_add(1);
     }
 }
 
 /// Padded size along one axis for aperiodic convolution on `n` points.
 pub(crate) fn padded_size(n: usize) -> usize {
-    smooth_size(2 * n - 1)
+    smooth_size(n.saturating_mul(2).saturating_sub(1))
 }
 
 impl Convolver {

@@ -345,6 +345,26 @@ fn invalid_parameters_are_reported() {
 }
 
 #[test]
+fn extreme_grid_spacing_is_rejected_as_too_large_without_panicking() {
+    let filaments = random_set(2, 1e-3, true, 7);
+    for grid_spacing in [
+        GridSpacing::Fixed(1e-300),
+        GridSpacing::Auto {
+            cells_per_filament: 1e300,
+        },
+    ] {
+        let params = PfftParams {
+            grid_spacing,
+            ..PfftParams::default()
+        };
+        assert!(matches!(
+            PfftOperator::new(&filaments, &params),
+            Err(PfftError::GridTooLarge { .. })
+        ));
+    }
+}
+
+#[test]
 fn memory_grows_linearly_with_the_filament_count() {
     // At constant density, quadrupling the filaments must not come close to
     // the 16× of a dense matrix; the measured ratio is about 4.
