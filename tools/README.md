@@ -32,14 +32,19 @@ dispatch worker (host tools come from the worker spec, not from sweeps).
 
 **What runs.** On an ephemeral GitHub-hosted runner the job downloads the
 public FastHenry release tarball (default: `ediloren/FastHenry2` tag `R3.0.1`;
-change `source_url` to probe another release), builds it in `RUNNER_TEMP`, and
+change `source_url` to probe another release), builds it in `RUNNER_TEMP` with
+`gcc -std=gnu89 -fcommon` (pre-GCC-10 common symbols; without `-fcommon` the
+link fails with multiple-definition errors), taking the binary from the
+release-root `bin/fasthenry`, and
 deletes the source before uploading anything. No agent reads that source; the
 artifact holds only run outputs and the build identity.
 
 **Build identity** (`build-identity.txt` in the artifact): release URL, tarball
 sha256, whether that sha256 was pinned by the dispatcher or merely recorded,
-build date, runner image, and the binary's sha256. Quote it next to any result
-you cite. Pin `source_sha256` once the first run has recorded the real value.
+build date, compiler flags, runner image, and the binary's sha256. Quote it next
+to any result you cite. `source_sha256` is pinned by default to the recorded
+`R3.0.1` tarball sha256 (`09f80cdfc3bdd891854fa13682df7ce33779ab93491990f2f9092323aeaaafd3`);
+pass `-f source_sha256=` explicitly only to probe an unpinned release.
 
 **Builder access path.**
 

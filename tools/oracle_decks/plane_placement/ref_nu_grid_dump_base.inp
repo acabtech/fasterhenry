@@ -1,0 +1,12 @@
+* Self-authored black-box probe (#187 / acabtech#4): refined plane base for -d GRIDS inspection (self-authored)
+.units mm
+.default sigma=5.8e4
+G1 x1=0 y1=0 z1=0 x2=12 y2=0 z2=0 x3=12 y3=7 z3=0 thick=0.2 file=NONE
++ contact initial_grid (4,2)
++ contact rect (6, 3.5, 0, 4, 4, 1, 1)
+Nsky x=6 y=3.5 z=5
+Nsky2 x=9 y=3.5 z=5
+Evia Nsky Nsky2 w=0.2 h=0.2
+.external Nsky Nsky2
+.freq fmin=1e6 fmax=1e6 ndec=1
+.end

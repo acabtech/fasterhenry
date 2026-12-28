@@ -1,0 +1,14 @@
+* Self-authored black-box probe (#187 / acabtech#4): x-grid line, y cell centre (3,1.75)
+.units mm
+.default sigma=5.8e4
+G1 x1=0 y1=0 z1=0 x2=12 y2=0 z2=0 x3=12 y3=7 z3=0 thick=0.2 file=NONE
++ contact initial_grid (4,2)
++ Nprobe (3,1.75,0)
++ Nrefnode (10.5,5.25,0)
+Nref x=10.5 y=5.25 z=0
+.equiv Nrefnode Nref
+Nattach x=3 y=1.75 z=0
+.equiv Nprobe Nattach
+.external Nattach Nref
+.freq fmin=1e6 fmax=1e6 ndec=1
+.end
