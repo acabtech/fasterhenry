@@ -94,9 +94,15 @@ pub fn write_spice_subckt(result: &SweepResult, frequency: usize, name: &str) ->
     //   p<i> -- L<i> -- H_i_1 -- H_i_2 -- … -- vsense<i> -- n<i>
     // The intermediate nodes exist only to chain the elements.
     for i in 0..n {
-        let l = if f > 0.0 { inductance(i, i) } else { 0.0 };
-        let _ = writeln!(out, "L{} p{} a{}_0 {:.17e}", i + 1, i + 1, i, l);
-        let mut node = format!("a{}_0", i);
+        let mut node = if f > 0.0 {
+            let l = inductance(i, i);
+            let _ = writeln!(out, "L{} p{} a{}_0 {:.17e}", i + 1, i + 1, i, l);
+            format!("a{}_0", i)
+        } else {
+            // At DC the inductors are wires (documented module contract):
+            // omit zero-valued L elements and wire straight from p<i>.
+            format!("p{}", i + 1)
+        };
         for j in 0..n {
             let r = resistance(i, j);
             if r != 0.0 {

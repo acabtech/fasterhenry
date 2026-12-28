@@ -89,6 +89,32 @@ enforces this over every published document.
 
 ### Fixed
 
+- `GroundPlane` contact refinement never coarsens the background mesh:
+  a contact band whose requested cell is at or coarser than the background
+  cell is clamped up to the background cell count instead of widening
+  cells and deleting bars. Plane meshes also enforce a 1,000,000-cell
+  total product budget inside `GroundPlane::mesh()` (preventing direct
+  library callers from OOM-ing before the CLI's check) and reject meshes
+  whose cells fall below floating-point coordinate precision
+  (`PlaneError::CellBelowPrecision`) instead of producing coincident edges.
+- Solver mesh ports: a second `.external` (or JSON port) connecting the same
+  or reversed pair of electrical nodes as an earlier port is rejected with
+  `MeshError::DuplicatePort` instead of returning a rank-1 impedance matrix
+  with exit status 0.
+- `.inp` plane and sweep handling: `.hole`/`.contact` plane names now match
+  an exact declared plane name before applying the optional leading-`G`
+  rule (so `.hole gp` on a deck with both `Gp` and `Ggp` targets `Gp`, never
+  `Ggp`); `hole`/`contact` z coordinates must lie within half the plane's
+  thickness of its mid-surface (previously full thickness was accepted,
+  admitting points inside a neighbouring plane's slab); duplicate `.freq`
+  directives are an error in native mode and warn with last-one-wins under
+  `--fasthenry-compat`.
+- CLI outputs: a failed `--currents` run no longer truncates an existing CSV
+  file to zero bytes (the CSV is buffered and written only after a successful
+  solve); `--spice-freq` accepts a sweep frequency within 1e-12 relative
+  tolerance (so typed decimal representations of `10^(k/ndec)` match); and a
+  DC `--spice` export omits zero-valued inductors and wires port nodes
+  directly, matching the documented "inductors become wires" behavior.
 - `gmres` no longer reports `converged: true` when the residual is entirely
   NaN (or zero and NaN): the scaled-norm helper used `f64::max`, which skips
   NaN, yielding `0.0 <= tolerance`. Such residuals now propagate NaN and end

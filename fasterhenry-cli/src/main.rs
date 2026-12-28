@@ -119,17 +119,20 @@ fn main() -> anyhow::Result<()> {
                 check_excitation(phasors, problem.ports.len())
                     .map_err(|m| anyhow::anyhow!("{m}"))?;
             }
-            let file = std::fs::File::create(path)
-                .map_err(|e| anyhow::anyhow!("cannot write {}: {e}", path.display()))?;
-            let mut writer = std::io::BufWriter::new(file);
+            // Buffer first and only create/truncate `path` after a
+            // successful solve, so a failed run never destroys an existing
+            // CSV file from a previous run.
+            let mut buffer: Vec<u8> = Vec::new();
             let (result, warnings, block) = run_with_currents_excitation(
                 &problem,
                 override_frequencies,
                 choice,
                 excitation.as_deref(),
-                &mut writer,
+                &mut buffer,
             )
             .map_err(|m| anyhow::anyhow!("{m}"))?;
+            std::fs::write(path, &buffer)
+                .map_err(|e| anyhow::anyhow!("cannot write {}: {e}", path.display()))?;
             (result, warnings, Some(block))
         }
         None => {
@@ -184,6 +187,14 @@ fn main() -> anyhow::Result<()> {
                 .frequencies_hz
                 .iter()
                 .position(|&f| f == hz)
+                // Also accept a frequency typed with slightly rounded last
+                // digits (sweep points are 10^(k/ndec) irrationals).
+                .or_else(|| {
+                    result
+                        .frequencies_hz
+                        .iter()
+                        .position(|&f| (f - hz).abs() <= 1e-12 * f.abs().max(hz.abs()).max(1e-30))
+                })
                 .ok_or_else(|| {
                     anyhow::anyhow!(
                         "--spice-freq {hz:e} Hz is not one of the sweep's frequencies ({})",

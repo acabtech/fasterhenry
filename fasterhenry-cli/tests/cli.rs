@@ -1483,3 +1483,36 @@ fn compat_inplane_landing_matches_explicit_intersection_node() {
     assert!(native_b.status.success(), "{}", stderr(&native_b));
     assert_ne!(z(&native_a), z(&native_b));
 }
+
+#[test]
+fn failed_currents_run_preserves_existing_csv_and_spice_freq_tolerates_rounding() {
+    let dir = scratch("currents_preserve");
+    // A port on one node fails assembly.
+    let bad = dir.join("bad.inp");
+    std::fs::write(&bad, "* bad\n.units um\n.default sigma=5.8e4\nE1 N1 (0,0,0) N2 (100,0,0) w=5 h=5\n.external N1 N1\n.freq fmin=1e6 fmax=1e6 ndec=1\n.end\n").unwrap();
+    let csv = dir.join("keep.csv");
+    std::fs::write(&csv, "PREVIOUS CSV\n").unwrap();
+    let out = fasterhenry(&dir, &["run", "bad.inp", "--currents", "keep.csv"]);
+    assert!(!out.status.success());
+    assert_eq!(std::fs::read_to_string(&csv).unwrap(), "PREVIOUS CSV\n");
+
+    // --spice-freq matches a sweep point within 1e-12 relative tolerance.
+    let deck = dir.join("sweep.inp");
+    std::fs::write(&deck, "* sweep\n.units um\n.default sigma=5.8e4\nN1 x=0 y=0 z=0\nN2 x=100 y=0 z=0\nN3 x=100 y=0 z=20\nE1 N1 N2 w=5 h=5\nE2 N2 N3 w=5 h=5\n.external N1 N3\n.freq fmin=1 fmax=1000 ndec=2\n.end\n").unwrap();
+    let out2 = fasterhenry(
+        &dir,
+        &[
+            "run",
+            "sweep.inp",
+            "--spice",
+            "out.cir",
+            "--spice-freq",
+            "3.162277660168380",
+        ],
+    );
+    assert!(
+        out2.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out2.stderr)
+    );
+}

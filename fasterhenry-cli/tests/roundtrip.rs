@@ -98,6 +98,14 @@ fn spice_subcircuit_stamps_r_and_l() {
     assert!(text.contains(".subckt spiral p1 n1"));
     assert!(text.contains(".ends spiral"));
     assert!(text.contains("L1 p1 a0_0 "));
+    // DC: no inductors (documented "inductors become wires").
+    let dc = run(&problem, Some(vec![0.0])).unwrap();
+    let dc_text = fasterhenry_cli::spice::write_spice_subckt(&dc, 0, "spiral");
+    assert!(
+        !dc_text.contains("\nL1 ") && !dc_text.contains("\nK"),
+        "{dc_text}"
+    );
+    assert!(dc_text.contains("H1_1 p1 "), "{dc_text}");
     assert!(text.contains("vsense1 a0_1 n1 0"));
     assert!(text.contains("H1_1 a0_0 a0_1 vsense1 "));
     // One port: no K lines.
