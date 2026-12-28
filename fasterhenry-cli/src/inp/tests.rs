@@ -5422,3 +5422,39 @@ fn compat_connection_ties_refined_intersections_and_matches_explicit_form() {
     assert_eq!(conn_deck.geometry.nodes(), exp_deck.geometry.nodes());
     assert_eq!(conn_deck.ports[0].positive, exp_deck.ports[0].positive);
 }
+
+#[test]
+fn fully_holed_plane_with_no_segments_errors_instead_of_panicking() {
+    let text = "* all-holed plane\n.units mm\n.default sigma=5.8e4\n\
+                N1 x=0 y=0 z=1\nN2 x=1 y=0 z=1\n.external N1 N2\n\
+                .freq fmin=1 fmax=1 ndec=1\n\
+                Gp x1=0 y1=0 z1=0 x2=10 y2=0 z2=0 x3=10 y3=6 z3=0 thick=0.04 seg1=2 seg2=2\n\
+                .hole Gp 0 0 10 6\n.end\n";
+    for opts in [ParseOptions::default(), COMPAT] {
+        let error = parse_with_options(text, opts).unwrap_err();
+        assert!(
+            error.message.contains("no segments or plane bars"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn oversized_plane_meshes_are_rejected_before_allocating_cells() {
+    // Uniform tensor product whose nx*ny is 10^10 cells.
+    let huge = "* huge plane\n.units mm\n.default sigma=5.8e4\n\
+                N1 x=0 y=0 z=1\nN2 x=1 y=0 z=1\n.external N1 N2\n\
+                .freq fmin=1 fmax=1 ndec=1\n\
+                Gp x1=0 y1=0 z1=0 x2=10 y2=0 z2=0 x3=10 y3=6 z3=0 thick=0.04 seg1=100000 seg2=100000\n\
+                .end\n";
+    let error = parse_with_options(huge, ParseOptions::default()).unwrap_err();
+    assert!(error.message.contains("cell limit"), "{error}");
+
+    // Single axis above MAX_AXIS_CELLS on an unbanded (uniform) plane.
+    let wide = huge.replace("seg1=100000 seg2=100000", "seg1=100001 seg2=1");
+    let error = parse_with_options(&wide, ParseOptions::default()).unwrap_err();
+    assert!(
+        error.message.contains("100001") || error.message.contains("cells on one axis"),
+        "{error}"
+    );
+}

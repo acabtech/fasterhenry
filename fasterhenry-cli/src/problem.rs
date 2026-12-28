@@ -230,7 +230,7 @@ impl Problem {
 // cells of all planes together are limited. This bounds what meshing and
 // expanding the planes allocates, not what solving the result takes: a
 // caller with a memory budget checks `resolved_filament_count` first.
-const MAX_CELLS: usize = 1_000_000;
+pub(crate) const MAX_CELLS: usize = 1_000_000;
 
 fn checked_meshes(planes: &[NamedPlane]) -> Result<Vec<PlaneMesh>, String> {
     let mut total = 0;
@@ -252,7 +252,7 @@ fn checked_meshes(planes: &[NamedPlane]) -> Result<Vec<PlaneMesh>, String> {
 }
 
 // Bounds one plane's edge allocation and then its refined grid.
-fn checked_mesh(plane: &GroundPlane) -> Result<PlaneMesh, String> {
+pub(crate) fn checked_mesh(plane: &GroundPlane) -> Result<PlaneMesh, String> {
     let check = |nx: usize, ny: usize| {
         if nx.saturating_mul(ny) > MAX_CELLS {
             return Err(format!(

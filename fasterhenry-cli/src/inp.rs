@@ -664,6 +664,8 @@ struct PlaneSpec {
     /// `contact initial_grid` or any `contact` refinement/tie clause).
     /// Only read under `--fasthenry-compat` (issue acabtech#10).
     nonuniform: bool,
+    /// Physical line of the `G` statement that declared this plane.
+    line: usize,
 }
 
 /// An in-plane node awaiting assembly: the declared node slot it occupies,
@@ -2180,6 +2182,7 @@ impl DeckBuilder {
             nhinc,
             bar_width: [None, None],
             nonuniform: false,
+            line: number,
         });
         Ok(())
     }
@@ -2351,6 +2354,12 @@ impl DeckBuilder {
             port.negative = final_id(port.negative.0);
         }
 
+        if geometry.segment_count() == 0 {
+            return Err(err(
+                0,
+                "the deck's conductors build no segments or plane bars (every plane cell is removed by holes or tied into a shared equipotential, and there are no E segments)",
+            ));
+        }
         let discretization = discretization_of(plane_subdivisions, subdivisions);
 
         let coupling = if named_couples {
@@ -2392,7 +2401,25 @@ fn build_plane_meshes<'a>(
 ) -> Result<(Vec<PlaneMesh<'a>>, Vec<Subdivision>), ParseError> {
     let mut plane_meshes: Vec<PlaneMesh> = Vec::new();
     let mut plane_subdivisions: Vec<Subdivision> = Vec::new();
+    let mut total_cells = 0usize;
     for spec in planes {
+        // Bound what meshing allocates before building the 2-D cell array,
+        // matching the JSON `Problem` path's per-plane and all-planes cap.
+        let mesh = crate::problem::checked_mesh(&spec.plane).map_err(|message| ParseError {
+            line: spec.line,
+            message: format!("ground plane '{}': {message}", spec.name),
+        })?;
+        total_cells = total_cells.saturating_add(mesh.nx().saturating_mul(mesh.ny()));
+        if total_cells > crate::problem::MAX_CELLS {
+            return Err(err(
+                spec.line,
+                format!(
+                    "ground plane '{}': the planes up to this one have {total_cells} cells, exceeding the {} cell limit for all planes together",
+                    spec.name,
+                    crate::problem::MAX_CELLS
+                ),
+            ));
+        }
         let centres = spec
             .plane
             .build_into_narrowed(geometry, spec.bar_width)
@@ -2674,7 +2701,9 @@ fn discretization_of(
         .iter()
         .map(|grid| Subdivision::new(grid.nw, grid.nh))
         .collect();
-    let first = subdivisions[0];
+    let Some(&first) = subdivisions.first() else {
+        return Discretization::Uniform(Subdivision::new(1, 1));
+    };
     if subdivisions.iter().all(|&sub| sub == first) {
         Discretization::Uniform(first)
     } else {

@@ -1787,6 +1787,7 @@ impl<'a> PlaneStatement<'a> {
                 nhinc,
                 bar_width,
                 nonuniform,
+                line: frame.line,
             },
             nodes,
             {

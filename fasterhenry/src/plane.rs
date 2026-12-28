@@ -468,7 +468,9 @@ pub enum PlaneError {
         ratio: f64,
     },
     /// The graded layout would need an absurd number of cells.
-    #[error("graded plane mesh needs more than {limit} cells on one axis: coarsen the contacts")]
+    #[error(
+        "plane mesh needs more than {limit} cells on one axis: coarsen the contacts or seg1/seg2"
+    )]
     MeshTooLarge {
         /// The per-axis cell limit.
         limit: usize,
@@ -731,6 +733,11 @@ fn axis_edges(
     // across the whole of it (issue #124). A band at the background cell over
     // only *part* of an axis is kept: see the module documentation.
     bands.retain(|band| !(band.start <= lo && band.end >= hi && band.cells == background));
+    if background > MAX_AXIS_CELLS {
+        return Err(PlaneError::MeshTooLarge {
+            limit: MAX_AXIS_CELLS,
+        });
+    }
     if bands.is_empty() {
         let mut edges: Vec<f64> = (0..background).map(|i| lo + i as f64 * coarse).collect();
         edges.push(hi);
