@@ -5235,3 +5235,190 @@ e3 n2 n3
     let error = parse(&native.replacen(".units m", ".units meters", 1)).unwrap_err();
     assert!(error.message.contains("unknown length unit"), "{error}");
 }
+
+// ---------------------------------------------------------------------
+// `--fasthenry-compat` nonuniform-plane grid-intersection landing and ties
+// (acabtech issue #10; measured in acabtech #4 / upstream #187).
+
+fn nu_contact_deck(clause: &str) -> String {
+    format!(
+        "* nu plane\n.units mm\n.default sigma=5.8e4\n\
+         G1 x1=0 y1=0 z1=0 x2=12 y2=0 z2=0 x3=12 y3=7 z3=0 thick=0.2 file=NONE\n\
+         + contact initial_grid (4,2)\n\
+         + {clause}\n\
+         Nsky x=20 y=0 z=5\n\
+         .external Npad Nsky\n\
+         .freq fmin=1e6 fmax=1e6 ndec=1\n\
+         .end\n"
+    )
+}
+
+fn nu_inplane_deck(position: &str) -> String {
+    format!(
+        "* nu plane\n.units mm\n.default sigma=5.8e4\n\
+         G1 x1=0 y1=0 z1=0 x2=12 y2=0 z2=0 x3=12 y3=7 z3=0 thick=0.2 file=NONE\n\
+         + contact initial_grid (4,2)\n\
+         + Nprobe ({position})\n\
+         Nsky x=20 y=0 z=5\n\
+         .external Nprobe Nsky\n\
+         .freq fmin=1e6 fmax=1e6 ndec=1\n\
+         .end\n"
+    )
+}
+
+fn landing_node_pos(deck: &Deck) -> [f64; 3] {
+    let n = deck.geometry.node(deck.ports[0].positive).unwrap();
+    [n.x, n.y, n.z]
+}
+
+#[test]
+fn compat_equiv_rect_on_nonuniform_plane_tests_grid_intersections() {
+    let centre_box = "contact equiv_rect Npad (1.5,1.75,0,0.2,0.2)";
+    assert!(parse(&nu_contact_deck(centre_box)).is_ok());
+    let err_compat = parse_compat(&nu_contact_deck(centre_box)).unwrap_err();
+    assert!(err_compat.line > 0);
+    assert!(
+        err_compat
+            .message
+            .contains("covers no grid-line intersection"),
+        "got: {}",
+        err_compat.message
+    );
+
+    // At a grid intersection our native cell-midpoint model rejects the
+    // 0.2x0.2 box, while compat ties it.
+    let inter_box = "contact equiv_rect Npad (3,3.5,0,0.2,0.2)";
+    let err_native = parse(&nu_contact_deck(inter_box)).unwrap_err();
+    assert!(err_native.message.contains("covers no live cell"));
+    let compat = parse_compat(&nu_contact_deck(inter_box)).unwrap();
+    let pos = landing_node_pos(&compat);
+    assert!(
+        (pos[0] - 1.5e-3).abs() < 1e-12 && (pos[1] - 1.75e-3).abs() < 1e-12,
+        "{pos:?}"
+    );
+
+    // Grid-line midpoint (x on a grid line, y at a cell centre) ties nothing.
+    assert!(parse_compat(&nu_contact_deck(
+        "contact equiv_rect Npad (3,1.75,0,0.2,0.2)"
+    ))
+    .is_err());
+
+    // Closed-rectangle boundaries: [3.00,4.00]x[3.00,4.00] catches (3,3.5),
+    // [3.01,4.01]x[3.00,4.00] misses it, and an overhanging box whose centre
+    // is on the plane is accepted.
+    assert!(parse_compat(&nu_contact_deck(
+        "contact equiv_rect Npad (3.5,3.5,0,1.0,1.0)"
+    ))
+    .is_ok());
+    assert!(parse_compat(&nu_contact_deck(
+        "contact equiv_rect Npad (3.51,3.5,0,1.0,1.0)"
+    ))
+    .is_err());
+    assert!(parse_compat(&nu_contact_deck(
+        "contact equiv_rect Npad (0.05,3.5,0,0.2,0.2)"
+    ))
+    .is_ok());
+
+    // A strip along y=0 covering intersections (3,0) and (6,0) whose cell
+    // centres are outside the strip ties two distinct cell nodes via an
+    // explicit geometry tie.
+    let strip = parse_compat(&nu_contact_deck(
+        "contact equiv_rect Npad (4.5,0,0,3.2,0.02)",
+    ))
+    .unwrap();
+    assert_eq!(strip.geometry.ties().len(), 1);
+}
+
+#[test]
+fn compat_inplane_nodes_snap_to_grid_intersections_and_reject_outside() {
+    // Unrefined mesh grid lines: x in {0,3,6,9,12} mm, y in {0,3.5,7} mm.
+    let spec = fasterhenry::plane::GroundPlane {
+        lo: [0.0, 0.0],
+        hi: [0.012, 0.007],
+        z_top: 1e-4,
+        thickness: 2e-4,
+        nx: 4,
+        ny: 2,
+        sigma: 5.8e7,
+        holes: Vec::new(),
+        contacts: Vec::new(),
+        equipotentials: Vec::new(),
+    };
+    let pmesh = spec.mesh().unwrap();
+    // Build real live centres via build_into to test the full path.
+    let mut g = fasterhenry::geometry::Geometry::new();
+    let centres = spec.build_into(&mut g).unwrap();
+
+    // (2.6,1.0) mm -> intersection (3,0) mm = edges index (1,0).
+    assert_eq!(
+        nearest_grid_intersection(&pmesh, &centres, [2.6e-3, 1.0e-3, 0.0]),
+        Some((1, 0))
+    );
+    // (0.05,3.5) mm -> boundary intersection (0,3.5) mm = (0,1).
+    assert_eq!(
+        nearest_grid_intersection(&pmesh, &centres, [0.05e-3, 3.5e-3, 0.0]),
+        Some((0, 1))
+    );
+    // Asymmetric pair (3.5,1.5) vs (1.5,3.5) mm -> (3,0) vs (0,3.5) (no axis swap).
+    assert_eq!(
+        nearest_grid_intersection(&pmesh, &centres, [3.5e-3, 1.5e-3, 0.0]),
+        Some((1, 0))
+    );
+    assert_eq!(
+        nearest_grid_intersection(&pmesh, &centres, [1.5e-3, 3.5e-3, 0.0]),
+        Some((0, 1))
+    );
+
+    // Two points snapping to intersection (3,0) share one landing node in
+    // compat, whereas natively (3.4,0.8) lands on the other cell column.
+    let a = parse_compat(&nu_inplane_deck("2.6,0.8,0")).unwrap();
+    let b = parse_compat(&nu_inplane_deck("3.4,0.8,0")).unwrap();
+    assert_eq!(a.ports[0].positive, b.ports[0].positive);
+    let native_b = parse(&nu_inplane_deck("3.4,0.8,0")).unwrap();
+    assert_ne!(native_b.ports[0].positive, a.ports[0].positive);
+    let pos = landing_node_pos(&a);
+    assert!(
+        (pos[0] - 1.5e-3).abs() < 1e-12 && (pos[1] - 1.75e-3).abs() < 1e-12,
+        "{pos:?}"
+    );
+
+    let edge = parse_compat(&nu_inplane_deck("0.05,3.5,0")).unwrap();
+    assert_eq!(edge.ports[0].positive, a.ports[0].positive);
+
+    let outside = parse_compat(&nu_inplane_deck("-0.01,3.5,0")).unwrap_err();
+    assert!(
+        outside.message.contains("outside ground plane"),
+        "got: {}",
+        outside.message
+    );
+}
+
+#[test]
+fn compat_connection_ties_refined_intersections_and_matches_explicit_form() {
+    let conn = nu_contact_deck("contact connection Npad (1.5,1.75,0,1.0,1.0,4)");
+    let explicit = String::from(
+        "* nu plane\n.units mm\n.default sigma=5.8e4\n\
+         G1 x1=0 y1=0 z1=0 x2=12 y2=0 z2=0 x3=12 y3=7 z3=0 thick=0.2 file=NONE\n\
+         + contact initial_grid (4,2)\n\
+         + contact decay_rect (1.5,1.75,0,1.0,1.0,0.25,0.25,-1,-1)\n\
+         + contact equiv_rect Npad (1.5,1.75,0,1.0,1.0)\n\
+         Nsky x=20 y=0 z=5\n\
+         .external Npad Nsky\n\
+         .freq fmin=1e6 fmax=1e6 ndec=1\n\
+         .end\n",
+    );
+    let conn_deck = parse_compat(&conn).unwrap();
+    let exp_deck = parse_compat(&explicit).unwrap();
+    // The connection at the unrefined cell centre (1.5,1.75) succeeds
+    // because decay_rect inserts refined grid lines first, and ties several
+    // refined intersections together (ties beyond the bare class).
+    // All fine cell centres inside the 1x1 mm box are merged into one node,
+    // and compat finds refined grid intersections inside it (no error).
+    assert_eq!(
+        conn_deck.geometry.segment_count(),
+        exp_deck.geometry.segment_count()
+    );
+    assert_eq!(conn_deck.geometry.ties(), exp_deck.geometry.ties());
+    assert_eq!(conn_deck.geometry.nodes(), exp_deck.geometry.nodes());
+    assert_eq!(conn_deck.ports[0].positive, exp_deck.ports[0].positive);
+}

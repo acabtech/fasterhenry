@@ -130,6 +130,9 @@
 //!   connection lands on the nearest live cell-centre node of *that* plane
 //!   — whichever side `.equiv` named first. Joining in-plane nodes of two
 //!   *different* planes is rejected (connect the planes with a segment).
+//!   Under `--fasthenry-compat` on a nonuniform plane it instead lands on
+//!   the adjacent live cell node representing the nearest grid-line
+//!   intersection (issue acabtech#10).
 //! * **`hole rect (x1, y1, z1, x2, y2, z2)`** takes **two opposite
 //!   corners** and maps onto [`fasterhenry::plane::Hole::Rect`]. The `z`
 //!   coordinates are redundant for a plane parallel to xy, but are checked
@@ -355,6 +358,10 @@
 //!   an in-plane node's — it starts with `N` — and a rectangle catching no
 //!   live cell centre is an error naming the plane, not a silent landing on
 //!   a neighbouring cell.
+//!   Under `--fasthenry-compat` on a nonuniform plane the rectangle is
+//!   tested against grid-line intersections (cell corners, closed bounds)
+//!   instead of cell centres; a box catching none still errors cleanly
+//!   rather than emitting FastHenry's `-nan` ports (issue acabtech#10).
 //! * **`contact connection N<name> (x, y, z, xwidth, ywidth, ratio)`** is
 //!   the documented shorthand for that same rectangle tied *and* refined:
 //!   exactly a `contact equiv_rect` over it plus a `contact decay_rect`
@@ -653,6 +660,10 @@ struct PlaneSpec {
     /// `segwid1=`/`segwid2=` as caps on the bar width, in global axes:
     /// `[x-directed bars, y-directed bars]`, metres (`None`: full width).
     bar_width: [Option<f64>; 2],
+    /// Whether the plane's mesh is nonuniform (`file=NONE`,
+    /// `contact initial_grid` or any `contact` refinement/tie clause).
+    /// Only read under `--fasthenry-compat` (issue acabtech#10).
+    nonuniform: bool,
 }
 
 /// An in-plane node awaiting assembly: the declared node slot it occupies,
@@ -2168,6 +2179,7 @@ impl DeckBuilder {
             },
             nhinc,
             bar_width: [None, None],
+            nonuniform: false,
         });
         Ok(())
     }
@@ -2213,6 +2225,7 @@ impl DeckBuilder {
     /// `.end` or `.units` is reported on.
     fn finish(self, last_number: usize) -> Result<Deck, ParseError> {
         self.check_complete(last_number)?;
+        let self_compat = self.compat;
         let DeckBuilder {
             title,
             names,
@@ -2245,7 +2258,7 @@ impl DeckBuilder {
         // not have — so it is checked here rather than only where it is used.
         for &node in &plane_nodes {
             if let Some(index) = node.equipotential {
-                contact_area_node(&plane_meshes, node, index)?;
+                contact_area_node(&plane_meshes, node, index, self_compat, None)?;
             }
         }
         let plane_node_at = plane_node_owners(&plane_nodes, &planes, &alias_lines, resolve)?;
@@ -2275,7 +2288,12 @@ impl DeckBuilder {
             if let Some(&owner) = plane_node_at.get(&class) {
                 if endpoint[slot] {
                     if first_node[class].is_none() {
-                        first_node[class] = Some(named_plane_landing(&plane_meshes, owner)?);
+                        first_node[class] = Some(named_plane_landing(
+                            &plane_meshes,
+                            owner,
+                            self_compat,
+                            &mut geometry,
+                        )?);
                     }
                     slot_to_id[slot] = first_node[class];
                 }
@@ -2285,6 +2303,10 @@ impl DeckBuilder {
                 .iter()
                 .find(|(spec, _)| spec.plane.contains(position, 0.0));
             let node = match plane {
+                Some((spec, centres)) if self_compat && spec.nonuniform => {
+                    compat_grid_intersection_attach(spec, centres, position)
+                        .map_err(|message| err(0, message))?
+                }
                 Some((spec, centres)) => spec
                     .plane
                     .attach(centres, position)
@@ -2385,33 +2407,70 @@ fn build_plane_meshes<'a>(
 }
 
 /// A named contact lands on its patch's tie node. Other in-plane names land
-/// on the live cell nearest their declared position.
+/// on the live cell nearest their declared position (or, on a nonuniform
+/// plane under `--fasthenry-compat`, on the node representing the nearest
+/// grid-line intersection; issue acabtech#10).
 fn named_plane_landing(
     plane_meshes: &[PlaneMesh],
     node: PlaneNodeSpec,
+    compat: bool,
+    geometry: &mut Geometry,
 ) -> Result<NodeId, ParseError> {
     if let Some(index) = node.equipotential {
-        return contact_area_node(plane_meshes, node, index);
+        return contact_area_node(plane_meshes, node, index, compat, Some(geometry));
     }
     let (spec, centres) = &plane_meshes[node.plane];
+    if compat && spec.nonuniform {
+        return compat_grid_intersection_attach(spec, centres, node.position)
+            .map_err(|error| err(node.line, error));
+    }
     spec.plane
         .attach(centres, node.position)
         .map_err(|error| err(0, error.to_string()))
 }
 
 /// The tie node of a named contact area (`contact equiv_rect` / `contact
-/// connection`): the one node every live cell inside its rectangle shares,
-/// as [`build_plane_meshes`] built it.
+/// connection`): natively, the one node every live cell inside its rectangle
+/// shares as [`build_plane_meshes`] built it.
 ///
-/// A rectangle catching no live cell centre ties nothing, which is a deck
-/// mistake rather than an invitation to land on a neighbouring cell — the
-/// clause named metal the mesh does not have.
+/// A rectangle catching nothing ties nothing, which is a deck mistake rather
+/// than an invitation to land on a neighbouring cell — the clause named
+/// metal the mesh does not have. Under `--fasthenry-compat` on a nonuniform
+/// plane the rectangle is tested against **grid-line intersections** (cell
+/// corners of the post-refinement mesh, boundaries included), and every
+/// intersection caught is tied to the representative node returned — which
+/// deliberately keeps our clean error when it catches none instead of
+/// FastHenry's undefined node / `-nan` port (issue acabtech#10).
 fn contact_area_node(
     plane_meshes: &[PlaneMesh],
     node: PlaneNodeSpec,
     index: usize,
+    compat: bool,
+    geometry: Option<&mut Geometry>,
 ) -> Result<NodeId, ParseError> {
     let (spec, centres) = &plane_meshes[node.plane];
+    if compat && spec.nonuniform {
+        let candidates = compat_rect_intersection_nodes(spec, centres, index);
+        let Some(&first) = candidates.first() else {
+            return Err(err(
+                node.line,
+                format!(
+                    "ground plane '{}': the contact area named here covers no grid-line intersection of the plane's mesh, so it ties nothing; widen it so it contains a grid intersection (or refine it with a 'contact decay_rect' over the same rectangle)",
+                    spec.name
+                ),
+            ));
+        };
+        if let Some(geometry) = geometry {
+            for &other in &candidates[1..] {
+                if other != first {
+                    geometry
+                        .add_tie(first, other)
+                        .map_err(|error| err(node.line, error.to_string()))?;
+                }
+            }
+        }
+        return Ok(first);
+    }
     spec.plane
         .equipotential_node(centres, index)
         .map_err(|error| ParseError {
@@ -2427,6 +2486,125 @@ fn contact_area_node(
                 ),
             )
         })
+}
+
+/// The representative cell node for grid-line intersection `(ix, iy)` of
+/// `mesh` (the corner `(x_edges[ix], y_edges[iy])`): among the live cells
+/// touching that corner (`None` in `centres` for a holed cell is skipped),
+/// the one whose centre is closest to `near`, with a deterministic lower-
+/// `(i, j)` tie-break. Because our PEEC bars stay cell-centred, an
+/// intersection attachment merges into the nearest adjacent cell node
+/// rather than changing bar geometry (issue acabtech#10).
+fn corner_representative(
+    centres: &[Vec<Option<NodeId>>],
+    mesh: &fasterhenry::plane::PlaneMesh,
+    ix: usize,
+    iy: usize,
+    near: [f64; 2],
+) -> Option<NodeId> {
+    let mut best: Option<(f64, usize, usize, NodeId)> = None;
+    for i in [ix.wrapping_sub(1), ix] {
+        if i >= mesh.nx() {
+            continue;
+        }
+        for j in [iy.wrapping_sub(1), iy] {
+            if j >= mesh.ny() {
+                continue;
+            }
+            let Some(node) = centres[i][j] else { continue };
+            let c = mesh.centre(i, j);
+            let d = (c[0] - near[0]).hypot(c[1] - near[1]);
+            if best.is_none_or(|(bd, bi, bj, _)| {
+                d < bd - 1e-15 || ((d - bd).abs() <= 1e-15 && (i, j) < (bi, bj))
+            }) {
+                best = Some((d, i, j, node));
+            }
+        }
+    }
+    best.map(|(_, _, _, node)| node)
+}
+
+/// Lands `point` on the live grid-line intersection nearest to it in plane
+/// `(x, y)` distance (`--fasthenry-compat` on a nonuniform plane). The caller
+/// has already checked `point` is within the closed footprint.
+fn compat_grid_intersection_attach(
+    spec: &PlaneSpec,
+    centres: &[Vec<Option<NodeId>>],
+    point: [f64; 3],
+) -> Result<NodeId, String> {
+    let mesh = spec.plane.mesh().map_err(|e| e.to_string())?;
+    if let Some((ix, iy)) = nearest_grid_intersection(&mesh, centres, point) {
+        if let Some(node) = corner_representative(
+            centres,
+            &mesh,
+            ix,
+            iy,
+            [mesh.x_edges()[ix], mesh.y_edges()[iy]],
+        ) {
+            return Ok(node);
+        }
+    }
+    spec.plane.attach(centres, point).map_err(|e| e.to_string())
+}
+
+/// Lattice indices `(ix, iy)` of the live grid-line intersection of `mesh`
+/// nearest to `point` in `(x, y)`, breaking exact ties by lowest `ix` then
+/// lowest `iy`. `None` only when every intersection is surrounded solely
+/// by holed cells.
+fn nearest_grid_intersection(
+    mesh: &fasterhenry::plane::PlaneMesh,
+    centres: &[Vec<Option<NodeId>>],
+    point: [f64; 3],
+) -> Option<(usize, usize)> {
+    let (xs, ys) = (mesh.x_edges(), mesh.y_edges());
+    let mut best: Option<(f64, usize, usize)> = None;
+    for (ix, &x) in xs.iter().enumerate() {
+        for (iy, &y) in ys.iter().enumerate() {
+            if corner_representative(centres, mesh, ix, iy, [x, y]).is_none() {
+                continue;
+            }
+            let d = (x - point[0]).hypot(y - point[1]);
+            // Strict `<` keeps the first (lowest ix, then iy) on exact ties.
+            if best.is_none_or(|(bd, _, _)| d < bd) {
+                best = Some((d, ix, iy));
+            }
+        }
+    }
+    best.map(|(_, ix, iy)| (ix, iy))
+}
+
+/// Deduplicated representative nodes for every grid-line intersection lying
+/// inside equipotential `index`'s **closed** rectangle (inclusive bounds), in
+/// ascending `(ix, iy)` order.
+fn compat_rect_intersection_nodes(
+    spec: &PlaneSpec,
+    centres: &[Vec<Option<NodeId>>],
+    index: usize,
+) -> Vec<NodeId> {
+    let mesh = match spec.plane.mesh() {
+        Ok(mesh) => mesh,
+        Err(_) => return Vec::new(),
+    };
+    let region = &spec.plane.equipotentials[index];
+    let sx = fasterhenry::plane::contact_slack(region.lo[0], region.hi[0]);
+    let sy = fasterhenry::plane::contact_slack(region.lo[1], region.hi[1]);
+    let mut nodes: Vec<NodeId> = Vec::new();
+    for (ix, &x) in mesh.x_edges().iter().enumerate() {
+        if x < region.lo[0] - sx || x > region.hi[0] + sx {
+            continue;
+        }
+        for (iy, &y) in mesh.y_edges().iter().enumerate() {
+            if y < region.lo[1] - sy || y > region.hi[1] + sy {
+                continue;
+            }
+            if let Some(node) = corner_representative(centres, &mesh, ix, iy, [x, y]) {
+                if !nodes.contains(&node) {
+                    nodes.push(node);
+                }
+            }
+        }
+    }
+    nodes
 }
 
 /// Which plane each in-plane node's `.equiv` class belongs to, keyed by the

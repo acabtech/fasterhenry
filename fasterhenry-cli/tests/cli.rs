@@ -1439,3 +1439,47 @@ fn a_broadband_export_that_cannot_be_built_is_an_error_and_writes_nothing() {
     assert!(!directory.join("out.json").exists());
     assert!(!directory.join("band.cir").exists());
 }
+
+/// Under `--fasthenry-compat` two in-plane references on a nonuniform
+/// `initial_grid` plane that snap to the same grid-line intersection
+/// (`(3,0)` mm for `(2.6,0.8)` and `(3.4,0.8)` mm) land on one node and give
+/// identical `Zc.mat`/impedance output; natively the two land on different
+/// cell centres (acabtech issue #10).
+#[test]
+fn compat_inplane_landing_matches_explicit_intersection_node() {
+    let directory = scratch("compat-grid-intersection-landing");
+    let probe_deck = |pos: &str| {
+        format!(
+            "* landing test\n.units mm\n.default sigma=5.8e4\n\
+             G1 x1=0 y1=0 z1=0 x2=12 y2=0 z2=0 x3=12 y3=7 z3=0 thick=0.2 file=NONE\n\
+             + contact initial_grid (4,2)\n\
+             + Nprobe ({pos})\n\
+             + Nrefnode (12,0,0)\n\
+             Nref x=12 y=0 z=0\n\
+             .equiv Nrefnode Nref\n\
+             Nattach x=5 y=0.8 z=5\n\
+             .equiv Nprobe Nattach\n\
+             .external Nattach Nref\n\
+             .freq fmin=1e6 fmax=1e6 ndec=1\n\
+             .end\n"
+        )
+    };
+    std::fs::write(directory.join("a.inp"), probe_deck("2.6,0.8,0")).unwrap();
+    std::fs::write(directory.join("b.inp"), probe_deck("3.4,0.8,0")).unwrap();
+
+    let compat_a = fasterhenry(&directory, &["run", "--fasthenry-compat", "a.inp"]);
+    let compat_b = fasterhenry(&directory, &["run", "--fasthenry-compat", "b.inp"]);
+    assert!(compat_a.status.success(), "{}", stderr(&compat_a));
+    assert!(compat_b.status.success(), "{}", stderr(&compat_b));
+    let z = |out: &Output| {
+        let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        value["impedance_ohm"].clone()
+    };
+    assert_eq!(z(&compat_a), z(&compat_b));
+
+    let native_a = fasterhenry(&directory, &["run", "a.inp"]);
+    let native_b = fasterhenry(&directory, &["run", "b.inp"]);
+    assert!(native_a.status.success(), "{}", stderr(&native_a));
+    assert!(native_b.status.success(), "{}", stderr(&native_b));
+    assert_ne!(z(&native_a), z(&native_b));
+}
