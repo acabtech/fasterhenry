@@ -505,6 +505,11 @@ struct Band {
     end: f64,
     cells: usize,
     ratio: f64,
+    /// The smallest *requested* cell on this band, in metres. Kept apart
+    /// from `fine()` — the effective `span/cells`, which every merge's
+    /// `ceil` makes a touch finer — so that merging never ratchets the
+    /// cell finer than any contact region asked for.
+    fine_min: f64,
 }
 
 impl Band {
@@ -758,10 +763,16 @@ fn axis_edges(
     let mut merged: Vec<Band> = Vec::with_capacity(bands.len());
     for band in bands {
         match merged.last_mut() {
-            Some(last) if band.start <= last.end + last.fine().min(band.fine()) => {
-                let fine = last.fine().min(band.fine());
+            Some(last) if band.start <= last.end + last.fine_min.min(band.fine_min) => {
+                // Merge on the *requested* cells, not the effective ones:
+                // feeding `fine()` (span/ceil(span/cell)) back in would let
+                // each merge's ceil shrink the cell again, compounding
+                // across a chain of overlapping regions into a mesh finer
+                // than anything asked for.
+                let fine = last.fine_min.min(band.fine_min);
                 last.end = last.end.max(band.end);
                 last.ratio = last.ratio.min(band.ratio);
+                last.fine_min = fine;
                 last.cells = cells_no_coarser_than(last.end - last.start, fine);
             }
             _ => merged.push(band),
@@ -953,6 +964,7 @@ impl GroundPlane {
                     end,
                     cells,
                     ratio: contact.ratio[axis],
+                    fine_min: fine,
                 });
             }
         }
@@ -1305,6 +1317,58 @@ mod tests {
             holes: Vec::new(),
             contacts: Vec::new(),
             equipotentials: Vec::new(),
+        }
+    }
+
+    /// Merging overlapping refinement regions must keep the finest
+    /// *requested* cell, not ratchet finer: each merge's
+    /// `ceil(span/cell)` round-up must not be fed back into the next
+    /// merge. Five `contact line`s — what one `contact trace` expands to —
+    /// with spans that are not multiples of the requested cell used to
+    /// compound into a mesh ~70% finer (and larger) than asked for.
+    #[test]
+    fn merged_bands_never_ratchet_finer_than_requested() {
+        // Three abutting 1.1 mm-ish bands at a ~0.3 mm cell on a 6 mm plane.
+        let mut plane = test_plane();
+        plane.lo = [0.0, 0.0];
+        plane.hi = [6e-3, 6e-3];
+        plane.nx = 1;
+        plane.ny = 1;
+        // The bands' own cells come out of ceil(span/cell): 0.25, 0.275 and
+        // 0.3 mm. Merging on the *requested* cells keeps the 0.25 mm floor;
+        // feeding each merge's ceil-shrunk effective cell back in ratchets
+        // the chain down to 0.223… mm.
+        for &(start, end, cells) in &[
+            (1.0e-3, 2.0e-3, 4usize),
+            (2.0e-3, 3.1e-3, 4),
+            (3.1e-3, 4.0e-3, 3),
+        ] {
+            plane.contacts.push(ContactRegion {
+                lo: [0.0, start],
+                hi: [plane.hi[0], end],
+                cells: [1, cells],
+                ratio: [1.0, 1.0],
+            });
+        }
+        let mesh = plane.mesh().unwrap();
+        let edges = mesh.y_edges();
+        // The merged band spans [1, 4] mm; the finest requested cell is
+        // 0.25 mm, so ceil(3.0/0.25) = 12 cells of exactly 0.25 mm.
+        // The old ratchet shrank the cell again at every merge step —
+        // 0.25 → 2.1/9 ≈ 0.2333 → 3.0/13 ≈ 0.2308 — cutting the same
+        // span into 13 cells.
+        let band: Vec<f64> = edges
+            .iter()
+            .cloned()
+            .filter(|e| (1.0e-3 - 1e-12..=4.0e-3 + 1e-12).contains(e))
+            .collect();
+        assert_eq!(band.len(), 13, "band edges: {band:?}");
+        let widths: Vec<f64> = band.windows(2).map(|w| w[1] - w[0]).collect();
+        for width in widths {
+            assert!(
+                (width - 0.25e-3).abs() < 1e-12,
+                "band cell {width} metres, expected 0.25e-3"
+            );
         }
     }
 
