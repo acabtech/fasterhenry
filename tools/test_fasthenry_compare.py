@@ -139,5 +139,39 @@ class ReportLeakTests(unittest.TestCase):
         self.assertIn("not 1 x 1", row["compare_error"])
 
 
+NO_JSON_STUB = """#!/usr/bin/env python3
+import sys
+sys.exit(0)
+"""
+
+BROKEN_JSON_STUB = """#!/usr/bin/env python3
+import sys
+out = sys.argv[sys.argv.index("--json") + 1]
+open(out, "w").write("{broken SENTINELTOKEN")
+"""
+
+
+class UnreadableJsonTests(unittest.TestCase):
+    def test_missing_or_broken_json_is_per_deck_and_does_not_leak(self) -> None:
+        for stub in (NO_JSON_STUB, BROKEN_JSON_STUB):
+            with tempfile.TemporaryDirectory() as d:
+                root = pathlib.Path(d)
+                write_exe(root / "fh", FH_STUB)
+                write_exe(root / "ours", stub)
+                (root / "deck.inp").write_text("title\n")
+                args = argparse.Namespace(
+                    fasthenry=str(root / "fh"), fasterhenry=str(root / "ours"),
+                    timeout=60, single_thread=False)
+                rows = [fc.one_deck(str(root / "deck.inp"), args),
+                        fc.one_deck(str(root / "deck.inp"), args)]
+            for row in rows:
+                self.assertEqual(row["fasterhenry"], "unreadable JSON")
+                self.assertIn("fasterhenry_json_error", row)
+                for text in (fc.table(rows), json.dumps(rows)):
+                    self.assertNotIn("SENTINEL", text)
+                # The other deck/tool columns are still populated and reportable.
+                self.assertEqual(row["fasthenry"], "ok")
+
+
 if __name__ == "__main__":
     unittest.main()

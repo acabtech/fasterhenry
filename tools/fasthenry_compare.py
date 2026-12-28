@@ -77,10 +77,13 @@ def parse_fasthenry_zc(path):
 def parse_fasterhenry_json(path):
     with open(path) as f:
         d = json.load(f)
+    freqs = d["frequencies_hz"]
+    if len(freqs) != len(d["impedance_ohm"]):
+        raise ValueError("frequency count differs from impedance sweep count")
     names = [(p.get("name") or "").lower() for p in d["ports"]]
     sweeps = [
         (freq, [[complex(e["re"], e["im"]) for e in row] for row in z])
-        for freq, z in zip(d["frequencies_hz"], d["impedance_ohm"])
+        for freq, z in zip(freqs, d["impedance_ohm"])
     ]
     return names, sweeps, d.get("provenance", {})
 
@@ -181,16 +184,24 @@ def one_deck(deck, args):
             # stderr can quote deck tokens; report only the exit code.
             row["fasterhenry"] = f"parse/solve error (exit {rc})"
         else:
-            row["fasterhenry"] = "ok"
             row["fasterhenry_s"] = secs
-            our_names, our_sweeps, prov = parse_fasterhenry_json(js)
-            row["filaments"] = prov.get("counts", {}).get("filaments")
-            row["threads"] = prov.get("timing", {}).get("threads")
-            if args.single_thread:
-                env = dict(os.environ, RAYON_NUM_THREADS="1")
-                rc1, _, _, secs1 = run(cmd, our_dir, args.timeout, env)
-                if rc1 == 0:
-                    row["fasterhenry_1t_s"] = secs1
+            try:
+                our_names, our_sweeps, prov = parse_fasterhenry_json(js)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                # Keep a per-deck failure (never abort a multi-deck corpus run
+                # because one run produced no or malformed JSON). Report only
+                # the exception type, never text that could quote the deck.
+                row["fasterhenry"] = "unreadable JSON"
+                row["fasterhenry_json_error"] = type(exc).__name__
+            else:
+                row["fasterhenry"] = "ok"
+                row["filaments"] = prov.get("counts", {}).get("filaments")
+                row["threads"] = prov.get("timing", {}).get("threads")
+                if args.single_thread:
+                    env = dict(os.environ, RAYON_NUM_THREADS="1")
+                    rc1, _, _, secs1 = run(cmd, our_dir, args.timeout, env)
+                    if rc1 == 0:
+                        row["fasterhenry_1t_s"] = secs1
     if row.get("fasthenry") == "ok" and row.get("fasterhenry") == "ok":
         try:
             errs = compare(fh_names, fh_sweeps, our_names, our_sweeps)
