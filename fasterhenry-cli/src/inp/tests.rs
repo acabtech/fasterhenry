@@ -5573,3 +5573,78 @@ fn compat_contact_area_anchors_on_the_pads_own_equipotential_node() {
     let landed = contact_area_node(&planes, node, 0, true, Some(&mut geom)).unwrap();
     assert_eq!(landed, pad);
 }
+
+#[test]
+fn plane_named_prefers_exact_name_and_optional_g_prefix() {
+    let base = ".units mm\n.default sigma=5.8e4\n\
+        Gp x1=0 y1=0 z1=0 x2=10 y2=0 z2=0 x3=10 y3=6 z3=0 thick=0.2 seg1=5 seg2=3\n\
+        Ggp x1=0 y1=0 z1=0 x2=10 y2=0 z2=0 x3=10 y3=6 z3=0 thick=0.2 seg1=8 seg2=4\n";
+    let tail = "N1 x=1 y=1 z=2\nN2 x=2 y=2 z=2\nE1 N1 N2 w=0.2 h=0.2\n.external N1 N2\n.freq fmin=1 fmax=1 ndec=1\n.end\n";
+    let bars = |hole_line: &str| {
+        let src = if hole_line.is_empty() {
+            format!("{base}{tail}")
+        } else {
+            format!("{base}{hole_line}\n{tail}")
+        };
+        parse(&src).unwrap().geometry.segment_count()
+    };
+    let base_bars = bars("");
+    assert_ne!(
+        bars(".hole Ggp 4 1 6 5"),
+        bars(".hole Gp 4 1 6 5"),
+        "Gp and Ggp must respond differently to a hole for this test to discriminate"
+    );
+    // 'gp' matches Gp exactly; 'ggp' matches Ggp exactly (not Gp via stripping).
+    assert_eq!(bars(".hole gp 4 1 6 5"), bars(".hole Gp 4 1 6 5"));
+    assert_eq!(bars(".hole ggp 4 1 6 5"), bars(".hole Ggp 4 1 6 5"));
+    assert_ne!(bars(".hole ggp 4 1 6 5"), base_bars);
+
+    // Optional leading G: '.hole p' finds 'Gp'.
+    assert_eq!(bars(".hole p 4 1 6 5"), bars(".hole Gp 4 1 6 5"));
+}
+
+#[test]
+fn hole_z_must_lie_within_half_thickness_of_mid_surface() {
+    let deck = |z: f64| {
+        format!(
+            ".units mm\n.default sigma=5.8e4\n\
+             Gp x1=0 y1=0 z1=0 x2=10 y2=0 z2=0 x3=10 y3=6 z3=0 thick=0.2 seg1=5 seg2=3\n\
+             + hole rect (4, 1, {z}, 6, 5, {z}) w=0.2\n\
+             N1 x=1 y=1 z=2\nN2 x=2 y=2 z=2\nE1 N1 N2 w=0.2 h=0.2\n\
+             .external N1 N2\n.freq fmin=1 fmax=1 ndec=1\n.end\n"
+        )
+    };
+    let mut ok = deck(0.05);
+    ok = ok.replace(" w=0.2\nN1", "\nN1");
+    assert!(
+        parse(&ok).is_ok(),
+        "inside half-thickness accepted: {:?}",
+        parse(&ok)
+    );
+    let bad = deck(0.18).replace(" w=0.2\nN1", "\nN1");
+    assert!(
+        parse(&bad).is_err(),
+        "z=0.18 mm is outside the 0.2 mm slab [-0.1, 0.1]"
+    );
+}
+
+#[test]
+fn duplicate_freq_errors_in_native_and_warns_last_wins_in_compat() {
+    let text = "* t\n.units mm\nN1 x=0 y=0 z=0\nN2 x=10 y=0 z=0\n.default sigma=5.8e4\nE1 N1 N2 w=1 h=1\n.external N1 N2\n.freq fmin=1 fmax=10 ndec=1\n.freq fmin=100 fmax=100 ndec=1\n.end\n";
+    let native = parse(text).unwrap_err();
+    assert!(native.message.contains("duplicate .freq"), "{native}");
+    let (deck, warnings) = parse_with_options_reporting(
+        text,
+        ParseOptions {
+            fasthenry_compat: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(deck.frequencies, vec![100.0]);
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.message.contains("duplicate .freq")),
+        "{warnings:?}"
+    );
+}

@@ -124,6 +124,16 @@ pub enum MeshError {
         /// The repeated node index.
         node: usize,
     },
+    /// A port connects the same (or exactly reversed) pair of electrical
+    /// nodes as an earlier port, so the two port columns are proportional
+    /// and the impedance matrix is rank-deficient by construction.
+    #[error("port {port} connects the same node pair as port {first}")]
+    DuplicatePort {
+        /// Index of the repeated port.
+        port: usize,
+        /// Index of the earlier port on the same node pair.
+        first: usize,
+    },
     /// The two terminals of a port are not joined by conductor, so no current
     /// can flow between them and the port has no impedance.
     #[error(
@@ -234,6 +244,7 @@ impl MeshMatrix {
         let internal_count = rows.len();
 
         let node_count = geometry.nodes().len();
+        let mut port_pairs: Vec<(usize, usize, usize)> = Vec::with_capacity(ports.len());
         for (port, p) in ports.iter().enumerate() {
             if let Some(&node) = [p.positive.0, p.negative.0]
                 .iter()
@@ -252,6 +263,12 @@ impl MeshMatrix {
                     node: p.positive.0,
                 });
             }
+            if let Some(&(_, _, first)) = port_pairs.iter().find(|&&(a, b, _)| {
+                (a == positive && b == negative) || (a == negative && b == positive)
+            }) {
+                return Err(MeshError::DuplicatePort { port, first });
+            }
+            port_pairs.push((positive, negative, port));
             match (forest.component[positive], forest.component[negative]) {
                 (Some(a), Some(b)) if a == b => rows.push(forest.path(positive, negative)),
                 _ => {
@@ -577,6 +594,27 @@ mod tests {
                 ]
             ),
             Err(MeshError::DegeneratePort { port: 1, node: 2 })
+        );
+        // Two ports on the same electrical pair (or its reverse) are rank-1.
+        assert_eq!(
+            build(
+                &ok,
+                &[
+                    Port::new(NodeId(0), NodeId(1)),
+                    Port::new(NodeId(0), NodeId(1))
+                ]
+            ),
+            Err(MeshError::DuplicatePort { port: 1, first: 0 })
+        );
+        assert_eq!(
+            build(
+                &ok,
+                &[
+                    Port::new(NodeId(0), NodeId(1)),
+                    Port::new(NodeId(1), NodeId(0))
+                ]
+            ),
+            Err(MeshError::DuplicatePort { port: 1, first: 0 })
         );
         // Node 5 belongs to the floating bar, node 0 to the ring.
         assert_eq!(

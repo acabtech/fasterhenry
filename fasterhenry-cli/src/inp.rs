@@ -691,15 +691,23 @@ fn plane_named<'a>(
     line: usize,
 ) -> Result<&'a mut PlaneSpec, ParseError> {
     let wanted = name.strip_prefix(['g', 'G']).unwrap_or(name);
-    planes
-        .iter_mut()
-        .find(|spec| spec.name[1..] == *wanted || spec.name == name)
+    // Match an exact declared name first: otherwise `.hole gp` on a deck
+    // with both `Gp` and `Ggp` would strip `g` and silently match `Gp`.
+    let index = planes
+        .iter()
+        .position(|spec| spec.name == name)
+        .or_else(|| {
+            planes
+                .iter()
+                .position(|spec| spec.name.get(1..) == Some(wanted))
+        })
         .ok_or_else(|| {
             err(
                 line,
                 format!("'{directive}' names unknown ground plane '{name}'"),
             )
-        })
+        })?;
+    Ok(&mut planes[index])
 }
 
 /// A parse error: what went wrong, and on which line (`0` = deck-level).
@@ -1647,6 +1655,16 @@ impl DeckBuilder {
                 warn(format!(
                     ".freq fmin ({fmin}) is above fmax ({fmax}) but within FastHenry's 0.1% slack; solving fmin alone"
                 ));
+            }
+        }
+        if self.freq_seen {
+            if self.compat {
+                warn(
+                    "duplicate .freq directive: replacing the earlier sweep (FastHenry behavior)"
+                        .to_string(),
+                );
+            } else {
+                return Err(err(number, "duplicate .freq directive"));
             }
         }
         self.frequencies = frequency_sweep(fmin, fmax, ndec, self.compat)

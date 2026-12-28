@@ -1833,7 +1833,9 @@ impl PlaneFrame<'_> {
     /// thickness of a plane that is parallel to xy.
     fn in_slab(&self, what: &str, corner: [f64; 3]) -> Result<(), ParseError> {
         let (mid_z, thickness) = (self.mid_z, self.thickness);
-        if (corner[2] - mid_z).abs() > thickness + 1e-15 {
+        // Corner points lie on the mid-thickness surface, so the metal
+        // slab extends thickness/2 either side of mid_z (not thickness).
+        if (corner[2] - mid_z).abs() > thickness / 2.0 + 1e-15 {
             return Err(err(
                 self.line,
                 format!(
