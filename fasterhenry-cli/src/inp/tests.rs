@@ -1437,6 +1437,52 @@ const REFINE_PLANE: &str = "\
 Gp x1=0 y1=0 z1=0 x2=10 y2=0 z2=0 x3=10 y3=6 z3=0
 + thick=0.04 seg1=5 seg2=3";
 
+/// A `.equiv` class joining two named contact areas of one plane must tie
+/// the patches together: each patch carries its own anchor node, and
+/// keeping only the first area as the class's landing (which the landing
+/// itself may do) would silently drop the deck's declared short — a
+/// segment landing by position inside the second patch would reach
+/// nothing but that patch.
+#[test]
+fn equiv_joins_two_contact_areas_into_one_node() {
+    let statement = "\
+Gp x1=0 y1=0 z1=0 x2=10 y2=0 z2=0 x3=10 y3=6 z3=0
++ thick=0.04 seg1=8 seg2=4
++ hole rect (4.5, 0, 0, 7.5, 6, 0)
++ contact equiv_rect Npad1 (3, 3, 0, 2, 2)
++ contact equiv_rect Npad2 (9, 3, 0, 2, 2)";
+    // Na sits (by position) inside the second patch; the port runs from
+    // the first patch to the via's far end, so current can only flow if
+    // the two patches are tied.
+    let extra = "\
+.equiv Npad1 Npad2
+Na x=9 y=3 z=0
+Nvia2 x=9 y=3 z=1
+Evia Na Nvia2 w=0.2 h=0.2
+.external Npad1 Nvia2";
+    let joined = parse_ok(&plane_deck(statement, extra));
+    let unjoined = parse_ok(&plane_deck(
+        statement,
+        &extra.replace(".equiv Npad1 Npad2\n", ""),
+    ));
+    // Joined: the via lands inside the second patch, whose anchor now
+    // shares the first patch's electrical node, so the two patches' cell
+    // nodes fall into one electrical node group.
+    let count = |deck: &Deck| {
+        deck.geometry
+            .electrical_nodes()
+            .into_iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+    };
+    assert!(
+        count(&joined) < count(&unjoined),
+        "the .equiv must merge the two patches' electrical nodes ({} vs {})",
+        count(&joined),
+        count(&unjoined)
+    );
+}
+
 /// `refine_deck` behind the title line compat mode treats as prose.
 fn compat_refine_deck(clause: &str) -> String {
     format!("title\n{}", refine_deck(clause))

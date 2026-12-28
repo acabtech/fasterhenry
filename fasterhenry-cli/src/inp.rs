@@ -2310,6 +2310,43 @@ impl DeckBuilder {
         }
         let plane_node_at = plane_node_owners(&plane_nodes, &planes, &alias_lines, resolve)?;
 
+        // A class joining two named contact areas of the same plane keeps
+        // the first area's patch as its landing (`plane_node_owners`), but
+        // the later areas' patches must still be shorted to it: each patch
+        // carries its own anchor node, so tie the anchors together —
+        // otherwise the `.equiv` would be a silent no-op and the deck's
+        // declared connection would not exist (a via landing by position
+        // inside the second patch would reach nothing but that patch).
+        {
+            let mut anchors: Vec<(usize, usize, usize, usize, NodeId)> = Vec::new();
+            for &node in &plane_nodes {
+                if let Some(index) = node.equipotential {
+                    let anchor = contact_area_node(&plane_meshes, node, index, self_compat, None)?;
+                    anchors.push((resolve(node.slot), node.plane, index, node.line, anchor));
+                }
+            }
+            let mut tied: HashMap<(usize, usize), ()> = HashMap::new();
+            for i in 0..anchors.len() {
+                let (ci, pi, ii, line_i, ai) = anchors[i];
+                for &(cj, pj, ij, line_j, aj) in &anchors[..i] {
+                    if ci != cj || pi != pj || ii == ij || ai == aj {
+                        continue;
+                    }
+                    let key = if ai.0 < aj.0 {
+                        (ai.0, aj.0)
+                    } else {
+                        (aj.0, ai.0)
+                    };
+                    if tied.insert(key, ()).is_some() {
+                        continue;
+                    }
+                    geometry
+                        .add_tie(ai, aj)
+                        .map_err(|error| err(line_i.max(line_j), error.to_string()))?;
+                }
+            }
+        }
+
         let mut endpoint = vec![false; positions.len()];
         for spec in &segment_defs {
             endpoint[spec.a] = true;
