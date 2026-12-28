@@ -59,7 +59,13 @@ def ac(json_path, cir_path, tol, flags):
                 return 1
             for k, v in enumerate(got):
                 scale = math.sqrt(abs(z[k][i][i]) * abs(z[k][j][j]))
-                error = abs(v - z[k][i][j]) / scale
+                if scale == 0.0:
+                    # A zero diagonal (e.g. a superconducting entry) has no
+                    # relative scale; an absolute error against it is the
+                    # only thing that means anything.
+                    error = abs(v - z[k][i][j])
+                else:
+                    error = abs(v - z[k][i][j]) / scale
                 # A NaN must not pass.
                 worst = math.inf if math.isnan(error) else max(worst, error)
     if "--expect-fail" in flags:
@@ -103,6 +109,9 @@ def tran(cir_path):
         if li > 0:
             decays.append(((wi - li * ui) ** 2 / li, li))
     # The mode that changes the inductance most sets the time windows.
+    if not decays:
+        print("::error::no kept mode has a positive decay rate; the broadband export is degenerate")
+        return 1
     weight, tau = max(decays)
 
     checked, worst = 0, 0.0

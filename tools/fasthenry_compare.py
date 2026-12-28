@@ -114,7 +114,12 @@ def run(cmd, cwd, timeout, env=None):
 def rel_frobenius(ours, ref):
     num = sum(abs(a - b) ** 2 for ra, rb in zip(ours, ref) for a, b in zip(ra, rb))
     den = sum(abs(b) ** 2 for rb in ref for b in rb)
-    return math.sqrt(num / den) if den else float("nan")
+    if den:
+        return math.sqrt(num / den)
+    # A zero reference is degenerate, not unmeasurable: identical is perfect,
+    # anything else is infinitely wrong. (NaN would silently win or lose the
+    # `max(errs, key=...)` below depending on list order.)
+    return 0.0 if num == 0 else math.inf
 
 
 def compare(fh_names, fh_sweeps, our_names, our_sweeps):
