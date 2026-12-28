@@ -228,6 +228,11 @@ fn run_inner(req: SolveRequest) -> Result<SolvePayload, String> {
     warnings.extend(system.warnings());
     // One reduction serves the sweep and the currents of a long dense sweep.
     let (sweep_result, sweep_currents) = system.sweep_for_currents(&frequencies)?;
+    // An overflow (e.g. an extreme excitation) must be an error, not an
+    // `ok` payload whose numbers all serialized to `null`.
+    sweep_result
+        .check_finite()
+        .map_err(|error| format!("the solve produced a non-finite result: {error}"))?;
 
     let n_ports = problem.ports.len();
     let excitation: Vec<Complex<f64>> = match req.excitation {
@@ -238,9 +243,22 @@ fn run_inner(req: SolveRequest) -> Result<SolvePayload, String> {
                     raw.len()
                 ));
             }
-            raw.into_iter()
+            let phasors: Vec<Complex<f64>> = raw
+                .into_iter()
                 .map(|[re, im]| Complex::new(re, im))
-                .collect()
+                .collect();
+            // The CLI validates the same two things (`check_excitation`);
+            // a non-finite phasor is a request error, not an `ok` payload.
+            for (index, phasor) in phasors.iter().enumerate() {
+                if !phasor.re.is_finite() || !phasor.im.is_finite() {
+                    return Err(format!(
+                        "excitation entry {} is not finite: each component must be a finite \
+                         number of amperes",
+                        index + 1
+                    ));
+                }
+            }
+            phasors
         }
         None => unit_excitation(n_ports),
     };
@@ -258,6 +276,8 @@ fn run_inner(req: SolveRequest) -> Result<SolvePayload, String> {
 
     for (k, &freq) in frequencies.iter().enumerate() {
         let sol = sweep_currents.currents(freq, &excitation)?;
+        sol.check_finite()
+            .map_err(|error| format!("the currents at {freq} Hz are not finite: {error}"))?;
         if k == 0 {
             for (f_geom, f_cur) in raw_filaments.iter().zip(&sol.filaments) {
                 let s = f_geom.start();

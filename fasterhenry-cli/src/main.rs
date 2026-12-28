@@ -169,7 +169,26 @@ fn main() -> anyhow::Result<()> {
 
     match json {
         Some(path) => std::fs::write(&path, serialized)?,
-        None => println!("{serialized}"),
+        // A closed downstream pipe (`fasterhenry d.inp | head`) must die
+        // quietly, not panic with a backtrace and exit 101: EPIPE is the
+        // consumer's signal, not an error of ours.
+        None => {
+            use std::io::Write;
+            let stdout = std::io::stdout();
+            let mut lock = stdout.lock();
+            if let Err(error) = writeln!(lock, "{serialized}") {
+                if error.kind() == std::io::ErrorKind::BrokenPipe {
+                    std::process::exit(0);
+                }
+                return Err(error.into());
+            }
+            if let Err(error) = lock.flush() {
+                if error.kind() == std::io::ErrorKind::BrokenPipe {
+                    std::process::exit(0);
+                }
+                return Err(error.into());
+            }
+        }
     }
     if let Some(path) = &zc_mat {
         let file = std::fs::File::create(path)?;

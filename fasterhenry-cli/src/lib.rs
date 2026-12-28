@@ -161,6 +161,9 @@ pub fn run_reporting_with(
         AssembledSystem::Iterative(s) => s.sweep(&frequencies),
     }
     .map_err(|error| error.to_string())?;
+    result
+        .check_finite()
+        .map_err(|error| format!("the solve produced a non-finite result: {error}"))?;
     Ok((result, warnings))
 }
 
@@ -412,11 +415,17 @@ pub fn run_with_currents_excitation(
     };
     let (frequencies, system, warnings) = prepared(problem, frequency_override, choice)?;
     let (result, sweep_currents) = system.sweep_for_currents(&frequencies)?;
+    result
+        .check_finite()
+        .map_err(|error| format!("the solve produced a non-finite result: {error}"))?;
     let io = |error: std::io::Error| format!("cannot write currents CSV: {error}");
     writeln!(csv, "{CURRENTS_CSV_HEADER}").map_err(io)?;
     let mut blocks = Vec::with_capacity(frequencies.len());
     for &frequency in &frequencies {
         let solution = sweep_currents.currents(frequency, &excitation)?;
+        solution
+            .check_finite()
+            .map_err(|error| format!("the currents at {} Hz are not finite: {error}", frequency))?;
         for f in &solution.filaments {
             writeln!(
                 csv,
@@ -577,6 +586,35 @@ Ev Nt Nb w=0.2 h=0.2
         let fixture =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/twobar.inp");
         crate::read_inputs(&fixture).unwrap()
+    }
+
+    /// An excitation whose square overflows `f64` must fail the run with a
+    /// named error: `serde_json` would otherwise serialize every non-finite
+    /// number in the `currents` block as `null` with exit 0.
+    #[test]
+    fn overflowing_excitation_is_an_error_not_null_json() {
+        use crate::{run_with_currents_excitation, SolverChoice};
+        let problem = twobar();
+        let excitation = vec![Complex::new(1e300, 0.0), Complex::new(0.0, 0.0)];
+        let frequencies: Vec<f64> = vec![1e6];
+        for choice in [SolverChoice::Dense, SolverChoice::Iterative] {
+            let mut csv: Vec<u8> = Vec::new();
+            let error = run_with_currents_excitation(
+                &problem,
+                Some(frequencies.clone()),
+                choice,
+                Some(&excitation),
+                &mut csv,
+            )
+            .expect_err("an overflowing excitation must be an error");
+            assert!(error.contains("not finite"), "{error}");
+            // The CSV buffer never saw a row: the guard fires per frequency
+            // before any filament row is appended.
+            assert!(
+                !csv.is_empty() && String::from_utf8_lossy(&csv).lines().count() == 1,
+                "only the header may be buffered"
+            );
+        }
     }
 
     #[test]

@@ -72,6 +72,31 @@ impl SweepResult {
         copy
     }
 
+    /// Every number in the sweep is finite, so the JSON never serializes a
+    /// `null` in a numeric field's place (see the [module docs](self)).
+    /// A solve that overflowed (an absurd excitation, a degenerate geometry)
+    /// must fail the run with a named error instead of writing `null`s.
+    pub fn check_finite(&self) -> Result<(), String> {
+        for (k, &frequency) in self.frequencies_hz.iter().enumerate() {
+            if !frequency.is_finite() {
+                return Err(format!("frequency {} is not finite", k + 1));
+            }
+            let z = &self.impedance_ohm[k];
+            if let Some(index) = z
+                .iter()
+                .position(|entry| !entry.re.is_finite() || !entry.im.is_finite())
+            {
+                let (i, j) = (index / z.ncols(), index % z.ncols());
+                return Err(format!(
+                    "Z entry ({}, {}) is not finite at frequency {}",
+                    i + 1,
+                    j + 1,
+                    frequency
+                ));
+            }
+        }
+        Ok(())
+    }
     /// The resistance matrix `Re Z`, in ohms, at frequency `index`.
     ///
     /// # Panics

@@ -122,6 +122,52 @@ pub struct CurrentSolution {
     pub power_balance: PowerBalance,
 }
 
+impl CurrentSolution {
+    /// Every number in the solution is finite (see the [module docs](self)):
+    /// a solve that overflowed must fail the run with a named error instead
+    /// of writing `null`s into the JSON or `inf`s into the CSV.
+    pub fn check_finite(&self) -> Result<(), String> {
+        let finite3 = |p: &[f64; 3]| p.iter().all(|v| v.is_finite());
+        if !self.frequency_hz.is_finite() {
+            return Err("frequency is not finite".to_string());
+        }
+        for (index, phasor) in self.excitation.iter().enumerate() {
+            if !phasor.re.is_finite() || !phasor.im.is_finite() {
+                return Err(format!("excitation entry {} is not finite", index + 1));
+            }
+        }
+        for f in &self.filaments {
+            let bad = !f.current.re.is_finite()
+                || !f.current.im.is_finite()
+                || !f.power_w.is_finite()
+                || !f.current_density.is_finite()
+                || !finite3(&f.location);
+            if bad {
+                return Err(format!("filament {} current is not finite", f.filament + 1));
+            }
+        }
+        for s in &self.segments {
+            if !s.current.re.is_finite() || !s.current.im.is_finite() || !s.power_w.is_finite() {
+                return Err(format!("segment {} current is not finite", s.segment + 1));
+            }
+        }
+        for c in &self.conductors {
+            if !c.peak_current_density.is_finite() || !finite3(&c.location) {
+                return Err(format!(
+                    "conductor {} peak current density is not finite",
+                    c.conductor + 1
+                ));
+            }
+        }
+        let b = &self.power_balance;
+        if !b.dissipated_w.is_finite() || !b.input_w.is_finite() || !b.relative_residual.is_finite()
+        {
+            return Err("power balance is not finite".to_string());
+        }
+        Ok(())
+    }
+}
+
 /// The default excitation: 1 A into port 1, every other port open (0 A).
 pub fn unit_excitation(ports: usize) -> Vec<C64> {
     let mut excitation = vec![C64::new(0.0, 0.0); ports];
