@@ -4,14 +4,16 @@ on:
   pull_request:
     paths:
       - "site/**"
-      - "docs/benchmarks.md"
+      - "docs/**"
+      - "fasterhenry-cli/README.md"
       - "scripts/deploy-site.sh"
       - ".github/workflows/site.yml"
   push:
     branches: [main]
     paths:
       - "site/**"
-      - "docs/benchmarks.md"
+      - "docs/**"
+      - "fasterhenry-cli/README.md"
       - "scripts/deploy-site.sh"
       - ".github/workflows/site.yml"
   workflow_dispatch:
@@ -51,7 +53,7 @@ jobs:
           test -s site/dist/assets/wasm/fasterhenry_wasm.wasm
           test -s site/dist/assets/wasm/THIRD_PARTY_LICENSES.md
           # rendered docs must not leave relative .md hrefs behind
-          if grep -rEo 'href="[^"]*\.md' site/dist --include=index.html | grep -vE 'href="(https?://|#|mailto:)'; then
+          if grep -rEo 'href="[^"]*\.md' site/dist --include=index.html | grep -vE 'href="(https?://|/|#|mailto:)'; then
             echo "relative .md href left in rendered pages"; exit 1
           fi
           test -s site/dist/assets/hero-spiral.svg

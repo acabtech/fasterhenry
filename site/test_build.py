@@ -279,6 +279,10 @@ class Compat(unittest.TestCase):
         self.assertEqual(re.findall(r".{0,20}(?<![\w&/#])#\d+", text), [])
         # every Decision essay and the follow-ups list sit inside a collapsed <details>
         self.assertEqual(main.count('<details class="doc decision"'), 7)
+        # Measurement essays (e.g. Measured FastHenry plane-node placement)
+        # must fold too so the collapsed reference stays within its height budget.
+        self.assertRegex(main, r'<details class="doc" id="measured-fasthenry[^"]*"><summary>Measured FastHenry plane-node placement')
+
         self.assertRegex(main, r'<details class="doc" id="follow-ups-filed"')
 
     def test_glance_tally_matches_the_entries_on_the_page(self):

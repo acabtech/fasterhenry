@@ -256,14 +256,14 @@ def render_markdown(text, src, seen=None, hook=None):
 # ---- the FastHenry-users page ------------------------------------------------
 
 def _chunks(text):
-    """Split a document at its `## ` headings and its `### Decision:` headings (outside code fences).
+    """Split a document at its `## `, `### Decision:` and `### Measured ` headings (outside code fences).
     -> (preface lines without the H1, [(level, title, body lines)])."""
     pre, chunks, fenced = [], [], False
     for line in text.expandtabs(4).split("\n"):
         if _FENCE.match(line):
             fenced = not fenced
         m = None if fenced else re.match(r"^(#{2,3}) (.*?)\s*$", line)
-        if m and (len(m.group(1)) == 2 or m.group(2).startswith("Decision:")):
+        if m and (len(m.group(1)) == 2 or m.group(2).startswith(("Decision:", "Measured "))):
             chunks.append((len(m.group(1)), m.group(2), []))
         elif chunks:
             chunks[-1][2].append(line)
@@ -328,8 +328,9 @@ def fasthenry_users_body():
         cur = None
 
     for level, title, body in chunks:
-        if level == 3:  # a "Decision:" essay, kept inside the family it belongs to
-            t3.append(f'<details class="doc decision" id="{mdinline.slug(title, seen)}"><summary>{mdinline.inline(title, compat_src)}</summary>\n'
+        if level == 3:  # a "Decision:" or "Measured " essay, kept inside its family
+            cls = "doc decision" if title.startswith("Decision:") else "doc"
+            t3.append(f'<details class="{cls}" id="{mdinline.slug(title, seen)}"><summary>{mdinline.inline(title, compat_src)}</summary>\n'
                       + render_markdown("\n".join(body), compat_src, seen) + "</details>")
         elif title.startswith("Follow-ups filed"):
             close()
