@@ -243,8 +243,17 @@ An assignment object has two keys:
 
 | field | type | required | meaning |
 |---|---|---|---|
-| `material` | one of `cu`, `ru`, `co` | **yes** | which sourced scattering parameters apply |
-| `alpha_per_k` | number | when the temperature changes | the volume-resistivity coefficient α in K⁻¹: `ρ(T) = ρ(Tref) · [1 + α (T − Tref)]` |
+| `material` | one of `cu`, `ru`, `co`, `al`, `w` | **yes** | which sourced scattering parameters apply |
+| `alpha_per_k` | number | when the temperature changes, unless the metal has a built-in coefficient | the volume-resistivity coefficient α in K⁻¹: `ρ(T) = ρ(Tref) · [1 + α (T − Tref)]` |
+
+The built-in coefficients, used only when `alpha_per_k` is omitted while the
+run temperature differs from the reference one: `cu` 0.003 947 /K (NBS
+Circular 31, standard annealed copper at 20 °C), `al` 0.004 82 /K and `w`
+0.004 77 /K (CRC Handbook "Electrical Resistivity of Pure Metals",
+polycrystalline bulk; the 273–293 K secants, anchored at 273 K). `ru` and
+`co` have none: for them the temperature change still requires an explicit
+`alpha_per_k`. The run's result JSON cites the built-in coefficient it used
+(`alpha_source`).
 
 So a Cu line whose `sigma` is stated at 20 °C, solved at 85 °C with its size
 effect, is assigned with:

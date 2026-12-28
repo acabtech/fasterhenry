@@ -33,6 +33,23 @@
 //!   — the volume-resistivity law `ρ(T) = ρ20 [1 + (α20 + γ)(T − 20 °C)]`,
 //!   and for standard annealed copper 1.7241 µΩ·cm and 0.003 947 /K at 20 °C,
 //!   which give 1.5880 µΩ·cm at 0 °C (the temperatures the tests check).
+//! * D. Gall, "Electron mean free path in elemental metals", J. Appl. Phys.
+//!   119, 085101 (2016), Table I: <https://doi.org/10.1063/1.4942216> — the
+//!   bulk room-transport pair for aluminum (ρ₀ = 2.650 µΩ·cm, λ = 18.9 nm)
+//!   and tungsten (ρ₀ = 5.28 µΩ·cm, λ = 15.5 nm) this module documents for
+//!   `al` and `w`. Table I lists no surface specularity or grain parameters
+//!   for them, so neither metal carries a size-effect expression: with
+//!   `size_effects` on, an `al`/`w` segment stays at its bulk conductivity.
+//! * CRC Handbook of Chemistry and Physics, table "Electrical Resistivity of
+//!   Pure Metals" (data for polycrystalline samples, compiled from C. Y. Ho
+//!   et al., J. Phys. Chem. Ref. Data 12, 183 (1983) and the references
+//!   there; a readable copy of the table is mirrored at
+//!   <https://chemistry.mdma.ch/hiveboard/rhodium/pdf/chemical-data/resist_pure.pdf>):
+//!   ρ = 2.417 (Al) and 4.82 (W) µΩ·cm at 273 K and 2.650 (Al) and 5.28 (W)
+//!   µΩ·cm at 293 K. The built-in coefficients `al` and `w` fall back to are
+//!   the secants of those two published points,
+//!   `α = (ρ₂₉₃ − ρ₂₇₃)/(ρ₂₇₃ · 20 K)` — 0.004 82 /K (Al) and 0.004 77 /K (W)
+//!   — each anchored at 273 K on bulk polycrystalline material.
 //!
 //! The CLI uses [`apply_conductivity`] to resolve the geometry and its report
 //! together before solver selection. Library solves use the same calculation
@@ -85,7 +102,7 @@ pub struct Assignment {
 }
 
 /// A metal whose scattering parameters come from a read publication. The
-/// JSON spelling is the lower-case name: `cu`, `ru`, `co`.
+/// JSON spelling is the lower-case name: `cu`, `ru`, `co`, `al`, `w`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Material {
@@ -98,6 +115,16 @@ pub enum Material {
     /// Cobalt. With size effects, a wide (0001) film after the diffuse
     /// Fuchs–Sondheimer expression.
     Co,
+    /// Aluminum. No sourced surface or grain parameters: with `size_effects`
+    /// on, an `al` segment keeps its bulk conductivity (the `bulk` echo).
+    /// Gall (2016) Table I documents its bulk transport pair; the CRC
+    /// Handbook table its built-in temperature coefficient.
+    Al,
+    /// Tungsten. No sourced surface or grain parameters: with `size_effects`
+    /// on, a `w` segment keeps its bulk conductivity (the `bulk` echo).
+    /// Gall (2016) Table I documents its bulk transport pair; the CRC
+    /// Handbook table its built-in temperature coefficient.
+    W,
 }
 
 /// The surface specularity p of [`Material::Cu`] in Chawla et al. (2011):
@@ -174,6 +201,10 @@ pub struct SegmentConductivity {
     /// The volume-resistivity coefficient α in K⁻¹, when one was supplied.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alpha_per_k: Option<f64>,
+    /// Where the applied α came from when it was not the assignment's own:
+    /// the citation of the built-in coefficient that was used.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alpha_source: Option<&'static str>,
     /// Width of the conducting cross-section, in metres.
     pub width_m: f64,
     /// Height of the conducting cross-section, in metres.
@@ -230,13 +261,17 @@ impl Material {
             Self::Cu => 39e-9,
             Self::Ru => 6.7e-9,
             Self::Co => 19.5e-9,
+            Self::Al => 18.9e-9,
+            Self::W => 15.5e-9,
         }
     }
 
     /// The bulk resistivity at room temperature in Ω·m, as published for the
     /// material the parameters were measured on: 1.71 µΩ·cm for Cu (Chawla
     /// et al., §4.3) and 7.6 (Ru) and 5.6 (Co) µΩ·cm for the basal plane
-    /// (Milosevic et al.).
+    /// (Milosevic et al.); 2.650 (Al) and 5.28 (W) µΩ·cm at 293 K for the
+    /// bulk polycrystalline metals (Gall 2016, Table I; the CRC Handbook
+    /// table agrees).
     ///
     /// A reference for documentation and fixtures only. The solve never
     /// reads it: a segment's own σ is its bulk reference, even when it names
@@ -246,6 +281,48 @@ impl Material {
             Self::Cu => 1.71e-8,
             Self::Ru => 7.6e-8,
             Self::Co => 5.6e-8,
+            Self::Al => 2.65e-8,
+            Self::W => 5.28e-8,
+        }
+    }
+
+    /// The built-in volume-resistivity coefficient α in K⁻¹ a segment may
+    /// fall back to when its run temperature differs from its reference and
+    /// the assignment supplies no `alpha_per_k`, with the citation of the
+    /// value it would use — `None` for a metal no readable publication
+    /// gives a comparable coefficient for.
+    ///
+    /// * `cu` — 0.003 947 /K at 20 °C, standard annealed copper (NBS
+    ///   Circular 31, §§1.1–1.2 and appendix 2).
+    /// * `al` — 0.004 82 /K anchored at 273 K, bulk polycrystalline
+    ///   aluminum: the 273–293 K secant of the CRC Handbook "Electrical
+    ///   Resistivity of Pure Metals" table, `α = (2.650 − 2.417)/(2.417 ·
+    ///   20 K)` in µΩ·cm.
+    /// * `w` — 0.004 77 /K anchored at 273 K, bulk polycrystalline
+    ///   tungsten: the same table's secant, `(5.28 − 4.82)/(4.82 · 20 K)`.
+    /// * `ru`, `co` — `None`; no readable publication documents a
+    ///   comparable coefficient, so their temperature change still needs an
+    ///   explicit `alpha_per_k`.
+    pub fn built_in_alpha_per_k(self) -> Option<(f64, &'static str)> {
+        match self {
+            Self::Cu => Some((
+                0.003_947,
+                "NBS Circular 31, Copper Wire Tables (4th ed.), §§1.1-1.2 and appendix 2: \
+                 standard annealed copper at 20 C",
+            )),
+            Self::Al => Some((
+                0.004_82,
+                "CRC Handbook of Chemistry and Physics, Electrical Resistivity of Pure \
+                 Metals (polycrystalline bulk): the 273-293 K secant of rho(273 K) = 2.417 \
+                 and rho(293 K) = 2.650 uOhm cm, anchored at 273 K",
+            )),
+            Self::W => Some((
+                0.004_77,
+                "CRC Handbook of Chemistry and Physics, Electrical Resistivity of Pure \
+                 Metals (polycrystalline bulk): the 273-293 K secant of rho(273 K) = 4.82 \
+                 and rho(293 K) = 5.28 uOhm cm, anchored at 273 K",
+            )),
+            Self::Ru | Self::Co => None,
         }
     }
 }
@@ -379,21 +456,37 @@ fn resolve_segment(
     let material = assignment.material;
     let name = format!("conductivity: segment {index} ({material:?})");
 
+    let alpha_source: Option<&'static str>;
     let alpha = match assignment.alpha_per_k {
         Some(alpha) if !alpha.is_finite() => {
             return Err(format!(
                 "{name}: alpha_per_k must be a finite number, got {alpha}"
             ));
         }
-        Some(alpha) => Some(alpha),
-        None if model.temperature_k == model.reference_temperature_k => None,
-        None => {
-            return Err(format!(
-                "{name}: the run temperature {} K differs from the reference {} K, so \
-                 alpha_per_k (the volume-resistivity coefficient in 1/K) is required",
-                model.temperature_k, model.reference_temperature_k
-            ));
+        Some(alpha) => {
+            alpha_source = None;
+            Some(alpha)
         }
+        None if model.temperature_k == model.reference_temperature_k => {
+            alpha_source = None;
+            None
+        }
+        // No coefficient supplied: fall back to the metal's built-in one
+        // where a readable publication documents it, and otherwise refuse.
+        None => match material.built_in_alpha_per_k() {
+            Some((built_in, source)) => {
+                alpha_source = Some(source);
+                Some(built_in)
+            }
+            None => {
+                return Err(format!(
+                    "{name}: the run temperature {} K differs from the reference {} K, so \
+                     alpha_per_k (the volume-resistivity coefficient in 1/K) is required — \
+                     this metal has no built-in coefficient",
+                    model.temperature_k, model.reference_temperature_k
+                ));
+            }
+        },
     };
     let temperature_ratio =
         1.0 + alpha.unwrap_or(0.0) * (model.temperature_k - model.reference_temperature_k);
@@ -431,6 +524,12 @@ fn resolve_segment(
                     grain_size_m: Some(COPPER_GRAIN_SIZE_M),
                 }),
             )
+        }
+        (true, Material::Al | Material::W) => {
+            // Gall (2016) Table I documents these metals' bulk transport
+            // pair but lists no surface specularity or grain parameters for
+            // them, so no size-effect expression is applied.
+            (SizeModel::Bulk, 1.0, None)
         }
         (true, _) => (
             SizeModel::DiffuseFilm,
@@ -474,6 +573,7 @@ fn resolve_segment(
         assumptions: size_model.assumptions(),
         reference_sigma_s_per_m: reference,
         alpha_per_k: alpha,
+        alpha_source,
         width_m: segment.width,
         height_m: segment.height,
         mean_free_path_m: scattering.as_ref().map(|_| lambda),
@@ -846,6 +946,63 @@ mod tests {
         assert!(error < 0.0001, "{error:.6}");
     }
 
+    /// Issue #477: the built-in coefficients are the published 273–293 K
+    /// secants, anchored at 273 K, so applying one backwards over the same
+    /// interval must land on the table's other published point — and a
+    /// segment solved without an explicit `alpha_per_k` uses the built-in
+    /// one and cites where it came from.
+    #[test]
+    fn aluminum_and_tungsten_built_in_coefficients_reproduce_the_crc_table() {
+        // ρ(293 K) in µΩ·cm from σ published, solved at 273.15 K through the
+        // built-in α, compared against the CRC table's 273 K column.
+        for (material, rho_293, rho_273_published) in
+            [(Material::Al, 2.650, 2.417), (Material::W, 5.28, 4.82)]
+        {
+            let (alpha, source) = material.built_in_alpha_per_k().unwrap();
+            let mut model = assignment(material, None);
+            model.temperature_k = 273.15;
+            let problem = modeled(1e-4, 3.5e-5, 1.0 / (rho_293 * 1e-8), model);
+            let report = effective_conductivity(&problem).unwrap().unwrap();
+            let entry = &report.segments[0];
+            assert_eq!(entry.alpha_per_k, Some(alpha));
+            assert_eq!(entry.alpha_source, Some(source));
+            let error = relative_error(solved_microhm_cm(&problem), rho_273_published);
+            assert!(error < 0.02, "{material:?}: {error:.4}");
+        }
+
+        // An explicit alpha_per_k is kept as the user's own, uncited.
+        let mut explicit = assignment(Material::Al, Some(0.004));
+        explicit.temperature_k = 273.15;
+        let problem = modeled(1e-4, 3.5e-5, 1.0 / 2.65e-8, explicit);
+        let entry = &effective_conductivity(&problem).unwrap().unwrap().segments[0];
+        assert_eq!(entry.alpha_per_k, Some(0.004));
+        assert_eq!(entry.alpha_source, None);
+
+        // Ru and Co have no comparable published coefficient: the refusal
+        // names the missing alpha_per_k.
+        let mut refused = assignment(Material::Ru, None);
+        refused.temperature_k = 373.15;
+        let error = effective_conductivity(&modeled(1e-4, 3.5e-5, 5.8e7, refused)).unwrap_err();
+        assert!(error.contains("alpha_per_k"), "{error}");
+    }
+
+    /// With size effects on, an `al` or `w` segment keeps its bulk
+    /// conductivity: Gall (2016) Table I documents no surface or grain
+    /// parameters for them, so there is nothing sourced to apply.
+    #[test]
+    fn aluminum_and_tungsten_have_no_sourced_size_effect() {
+        for material in [Material::Al, Material::W] {
+            let mut model = assignment(material, None);
+            model.size_effects = true;
+            let sigma: f64 = 1.0 / 2.65e-8;
+            let problem = modeled(200.0 * NM, 45.0 * NM, sigma, model);
+            let entry = &effective_conductivity(&problem).unwrap().unwrap().segments[0];
+            assert_eq!(entry.model, SizeModel::Bulk);
+            assert_eq!(entry.size_resistivity_ratio, 1.0);
+            assert_eq!(entry.effective_sigma_s_per_m.to_bits(), sigma.to_bits());
+        }
+    }
+
     /// With size effects on, the reference-temperature excess is added once:
     /// `ρ(T) = ρref (1 + α ΔT) + ρref (F − 1)`.
     #[test]
@@ -1044,22 +1201,37 @@ mod tests {
             ("\"cu\"", Material::Cu),
             ("\"ru\"", Material::Ru),
             ("\"co\"", Material::Co),
+            ("\"al\"", Material::Al),
+            ("\"w\"", Material::W),
         ] {
             assert_eq!(serde_json::from_str::<Material>(text).unwrap(), material);
             assert_eq!(serde_json::to_string(&material).unwrap(), text);
             assert!(material.mean_free_path_m() > 0.0);
             assert!(material.published_bulk_resistivity_ohm_m() > 0.0);
         }
-        assert!(serde_json::from_str::<Material>("\"al\"")
+        assert!(serde_json::from_str::<Material>("\"au\"")
             .unwrap_err()
             .to_string()
-            .starts_with("unknown variant `al`, expected one of `cu`, `ru`, `co`"));
+            .starts_with("unknown variant `au`, expected one of `cu`, `ru`, `co`, `al`, `w`"));
         assert!(relative_error(Material::Cu.mean_free_path_m(), 39.0 * NM) < 1e-15);
         assert!(relative_error(Material::Ru.mean_free_path_m(), 6.7 * NM) < 1e-15);
         assert!(relative_error(Material::Co.mean_free_path_m(), 19.5 * NM) < 1e-15);
+        // Gall (2016), Table I: the bulk pair at room temperature.
+        assert!(relative_error(Material::Al.mean_free_path_m(), 18.9 * NM) < 1e-15);
+        assert!(relative_error(Material::W.mean_free_path_m(), 15.5 * NM) < 1e-15);
         assert_eq!(Material::Cu.published_bulk_resistivity_ohm_m(), 1.71e-8);
         assert_eq!(Material::Ru.published_bulk_resistivity_ohm_m(), 7.6e-8);
         assert_eq!(Material::Co.published_bulk_resistivity_ohm_m(), 5.6e-8);
+        assert_eq!(Material::Al.published_bulk_resistivity_ohm_m(), 2.65e-8);
+        assert_eq!(Material::W.published_bulk_resistivity_ohm_m(), 5.28e-8);
+        // The built-in coefficients are the CRC table's 273–293 K secants
+        // (rounded to three significant digits).
+        let (alpha_al, _) = Material::Al.built_in_alpha_per_k().unwrap();
+        let (alpha_w, _) = Material::W.built_in_alpha_per_k().unwrap();
+        assert!(relative_error(alpha_al, (2.650 - 2.417) / (2.417 * 20.0)) < 1e-3);
+        assert!(relative_error(alpha_w, (5.28 - 4.82) / (4.82 * 20.0)) < 1e-3);
+        assert!(Material::Ru.built_in_alpha_per_k().is_none());
+        assert!(Material::Co.built_in_alpha_per_k().is_none());
     }
 
     /// The echo carries every input that produced the effective σ.

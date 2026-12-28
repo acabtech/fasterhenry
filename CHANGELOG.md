@@ -20,6 +20,24 @@ enforces this over every published document.
 
 ### Added
 
+- `al` (aluminum) and `w` (tungsten) conductivity materials (issue #477).
+  Their bulk transport pair comes from D. Gall, *Electron mean free path in
+  elemental metals*, [J. Appl. Phys. 119, 085101 (2016)](https://doi.org/10.1063/1.4942216),
+  Table I — 2.650 µΩ·cm and 18.9 nm (Al), 5.28 µΩ·cm and 15.5 nm (W). Table
+  I lists no surface or grain parameters for them, so neither metal carries
+  a size-effect expression: with `size_effects` on, an `al`/`w` segment
+  keeps its bulk conductivity. Both also gain built-in volume-resistivity
+  coefficients, used when `alpha_per_k` is omitted while the run
+  temperature differs from the reference one — 0.004 82 /K (`al`) and
+  0.004 77 /K (`w`), the 273–293 K secants of the CRC Handbook table
+  *Electrical Resistivity of Pure Metals*, anchored at 273 K on bulk
+  polycrystalline material, alongside copper's existing 0.003 947 /K (NBS
+  Circular 31). `ru` and `co` gain none and still require an explicit
+  `alpha_per_k`. The run's `conductivity` echo cites the built-in
+  coefficient it used (`alpha_source`).
+  [The input guide](https://github.com/2AMLogic/fasterhenry/blob/main/docs/input-format.md#conductivity)
+  documents both.
+
 - `--spice-broadband OUT_CIR --spice-band FMIN FMAX [--spice-tol REL]`
   writes a SPICE subcircuit valid over a band, from the modal reduction of
   the dense path (issue #525), keeping only the modes the error needs. The

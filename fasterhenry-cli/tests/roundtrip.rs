@@ -1170,7 +1170,8 @@ fn a_modeled_segment_matches_a_constant_sigma_control() {
 
 /// Issue #295: the solve refuses what the model refuses, from both entry
 /// points and before a `--currents` CSV is touched — here a Cu wire narrower
-/// than the mean free path, and a temperature change with no coefficient.
+/// than the mean free path, and a temperature change with no coefficient for
+/// a metal that has no built-in one.
 #[test]
 fn an_invalid_conductivity_model_fails_the_solve_before_writing() {
     let too_narrow = serde_json::from_value::<fasterhenry_cli::Problem>(copper_wire_document(
@@ -1188,7 +1189,7 @@ fn an_invalid_conductivity_model_fails_the_solve_before_writing() {
         Some(serde_json::json!({
             "temperature_k": 358.15,
             "reference_temperature_k": 293.15,
-            "segments": [{ "material": "cu" }]
+            "segments": [{ "material": "ru" }]
         })),
     ))
     .unwrap();

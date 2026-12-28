@@ -6,8 +6,9 @@
 //!
 //! A JSON problem document may declare a conductivity model — a run
 //! temperature, and nanoscale size effects for copper, ruthenium and cobalt
-//! — that replaces assigned segments' σ before the solve; see
-//! [`materials`].
+//! (aluminum and tungsten carry documented bulk transport parameters and
+//! built-in temperature coefficients instead) — that replaces assigned
+//! segments' σ before the solve; see [`materials`].
 
 #![forbid(unsafe_code)]
 

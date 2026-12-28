@@ -252,11 +252,12 @@ For the 68 nm × 45 nm Cu line of `input-format.md`, solved at 85 °C:
 | `temperature_model` | – | the temperature rule, stated once for every segment |
 | `segments[k]` | – | one entry per assigned segment, in segment order; a segment assigned `null` keeps its σ and is not listed |
 | `.segment` | – | index of the segment in `geometry.segments` |
-| `.material` | – | the assigned metal: `cu`, `ru` or `co` |
-| `.model` | – | the expression applied: `chawla_eq6_wire`, `diffuse_film`, or `bulk` for no size effect |
+| `.material` | – | the assigned metal: `cu`, `ru`, `co`, `al` or `w` |
+| `.model` | – | the expression applied: `chawla_eq6_wire`, `diffuse_film`, or `bulk` for no size effect (`al` and `w` have no sourced expression and always echo `bulk` when size effects are asked for) |
 | `.assumptions` | – | what that expression assumes about the segment |
 | `.reference_sigma_s_per_m` | S/m | the segment's declared σ: the bulk reference conductivity |
-| `.alpha_per_k` | 1/K | the volume-resistivity coefficient, when one was supplied |
+| `.alpha_per_k` | 1/K | the volume-resistivity coefficient, when one was supplied — the assignment's own, or the metal's built-in one |
+| `.alpha_source` | – | the citation of the built-in coefficient that was used, when it was; absent for an explicit `alpha_per_k` |
 | `.width_m`, `.height_m` | m | the segment's conducting cross-section |
 | `.mean_free_path_m`, `.specularity` | m, – | scattering inputs that were applied; absent under `bulk` |
 | `.grain_reflection`, `.grain_size_m` | –, m | the grain-boundary inputs of `chawla_eq6_wire`; absent for every other model |

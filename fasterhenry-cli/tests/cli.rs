@@ -1303,7 +1303,7 @@ fn an_invalid_conductivity_model_is_a_named_error() {
     });
     for (width, material, named) in [
         (30e-9, "cu", "mean free path"),
-        (68e-9, "al", "unknown variant `al`"),
+        (68e-9, "au", "unknown variant `au`"),
     ] {
         document["geometry"]["segments"][0]["width"] = serde_json::json!(width);
         document["conductivity"]["segments"][0]["material"] = serde_json::json!(material);

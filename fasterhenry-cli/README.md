@@ -321,6 +321,8 @@ Every value below was read from the publication cited with it.
 | `cu` | Chawla et al. Eq. (6), a rectangular wire | 39 nm | 0 | R = 0.30, D = 115 nm | 1.71 µΩ·cm |
 | `ru` | diffuse-surface Fuchs–Sondheimer film (Chawla et al. Eq. (1), p₁ = p₂ = 0) | 6.7 nm | 0 | — | 7.6 µΩ·cm, basal plane |
 | `co` | the same film expression | 19.5 nm | 0 | — | 5.6 µΩ·cm, basal plane |
+| `al` | none — bulk conductivity only | 18.9 nm | — | — | 2.650 µΩ·cm |
+| `w` | none — bulk conductivity only | 15.5 nm | — | — | 5.28 µΩ·cm |
 
 **Cu wires.** J. S. Chawla, F. Gstrein, K. P. O'Brien, J. S. Clarke and D.
 Gall, *Electron scattering at surfaces and grain boundaries in Cu thin films
@@ -332,8 +334,7 @@ and wires*, [Phys. Rev. B 84, 235423
 ```
 
 `w` is the lateral linewidth and `h` the film thickness: the **conducting
-cross-section after any liner or barrier is accounted for**. The first term
-is Dingle's rectangular-wire surface term (Eq. (5)), the second the
+cross-section after any liner or barrier is accounted for**. The first termis Dingle's rectangular-wire surface term (Eq. (5)), the second the
 Mayadas–Shatzkes grain term carrying the paper's semi-empirical `D/w`
 correction for narrow wires, where a grain boundary can span the whole
 line. Both `w` and `h` must **exceed λ = 39 nm**; a `cu` segment that does
@@ -361,15 +362,38 @@ fit describes — so it suits a blanket film or a wide line, not a narrow one.
 For a thick film the relative resistivity excess approaches `3/(8κ)`; for a
 thin one `σ/σ0` approaches `(3/4) κ ln(1/κ)`.
 
-**Temperature.** NBS Circular 31, *Copper Wire Tables* (4th edition),
-[§§1.1–1.2 and appendix 2](https://nvlpubs.nist.gov/nistpubs/Legacy/circ/nbscircular31e4.pdf):
-the volume resistivity of standard annealed copper is 1.7241 µΩ·cm at 20 °C
-and follows `ρ(T) = ρ20 [1 + (α20 + γ)(T − 20 °C)]` with the coefficient
-0.003 947 /K at 20 °C, which gives 1.5880 µΩ·cm at 0 °C — the coefficient in
-the example above. `alpha_per_k` is always the user's to supply for the
-metal at hand: aluminum, tungsten and a built-in coefficient table are
-deferred until readable sources exist for them (this repository's issue
-#477).
+**Al and W.** D. Gall, *Electron mean free path in elemental metals*, J.
+Appl. Phys. 119, 085101 (2016),
+[Table I](https://doi.org/10.1063/1.4942216): bulk room-temperature
+transport for aluminum (ρ₀ = 2.650 µΩ·cm, λ = 18.9 nm) and tungsten
+(ρ₀ = 5.28 µΩ·cm, λ = 15.5 nm). Table I lists no surface specularity or
+grain parameters for them, so neither metal carries a size-effect
+expression: with `size_effects` on, an `al`/`w` segment keeps its bulk
+conductivity and the echo reports the `bulk` model.
+
+**Temperature.** The built-in coefficients, applied only when
+`alpha_per_k` is omitted while the run temperature differs from the
+reference one:
+
+* `cu` — 0.003 947 /K at 20 °C, standard annealed copper. NBS Circular 31,
+  *Copper Wire Tables* (4th edition),
+  [§§1.1–1.2 and appendix 2](https://nvlpubs.nist.gov/nistpubs/Legacy/circ/nbscircular31e4.pdf):
+  ρ = 1.7241 µΩ·cm at 20 °C following
+  `ρ(T) = ρ20 [1 + (α20 + γ)(T − 20 °C)]`, which gives 1.5880 µΩ·cm at 0 °C.
+* `al` — 0.004 82 /K anchored at 273 K and `w` — 0.004 77 /K anchored at
+  273 K, bulk polycrystalline: the 273–293 K secants of the CRC Handbook of
+  Chemistry and Physics table *Electrical Resistivity of Pure Metals*
+  (compiled from C. Y. Ho et al., J. Phys. Chem. Ref. Data 12, 183 (1983)
+  and the references there; ρ = 2.417 (Al) and 4.82 (W) µΩ·cm at 273 K and
+  2.650 (Al) and 5.28 (W) µΩ·cm at 293 K — a readable copy of the table is
+  [mirrored here](https://chemistry.mdma.ch/hiveboard/rhodium/pdf/chemical-data/resist_pure.pdf)).
+  Applying either backwards over the same interval lands on the table's
+  other published point to within 1 % (the tests check it).
+* `ru`, `co` — none; their temperature change still needs an explicit
+  `alpha_per_k`.
+
+An explicit `alpha_per_k` is always the user's to supply instead, and the
+run's result JSON cites the built-in coefficient it used (`alpha_source`).
 
 The result JSON of a modeled run echoes every one of these inputs and the
 effective σ in an additive `conductivity` object, specified in

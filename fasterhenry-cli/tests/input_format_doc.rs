@@ -407,8 +407,7 @@ fn the_documented_conductivity_fragment_and_materials_parse() {
             model.segments.as_slice(),
             [Some(Assignment {
                 material: Material::Cu,
-                alpha_per_k: Some(alpha)
-            })] if *alpha == 0.003947
+                alpha_per_k: Some(alpha)            })] if *alpha == 0.003947
         ),
         "{model:?}"
     );
@@ -421,7 +420,7 @@ fn the_documented_conductivity_fragment_and_materials_parse() {
     let spelled: Vec<&str> = cell.split('`').skip(1).step_by(2).collect();
     assert_eq!(
         spelled,
-        ["cu", "ru", "co"],
+        ["cu", "ru", "co", "al", "w"],
         "the documented materials, in order"
     );
     for material in spelled {
