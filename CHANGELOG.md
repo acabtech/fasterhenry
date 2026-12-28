@@ -89,6 +89,42 @@ enforces this over every published document.
 
 ### Fixed
 
+- Non-finite solve results are a named failure, not silent `null`s: a solve
+  whose impedance entries or filament currents/power balance overflow
+  (e.g. an excitation near `f64` limits) fails the run with an error naming
+  the frequency and quantity, on the native CLI and in the Workbench export
+  alike, instead of writing exit-0 output where `serde_json` serialized
+  every non-finite number as `null` and the CSV carried `inf`. The JSON
+  contract that "all numbers are finite" is now enforced at the boundary.
+- The site renderer no longer hangs the build on a markdown list whose
+  first item is indented (e.g. `  - b` after a blank line): the item loop
+  broke without consuming a line and spun forever, so a doc edit could
+  stall site CI until the job timeout. A lead-in indentation is now
+  normalized before list collection.
+- `tools/spice_broadband_check.py` reports a degenerate export (no kept
+  mode with a positive decay rate) as a `::error::` line instead of an
+  unhandled `ValueError` traceback, and compares against a zero diagonal
+  impedance with an absolute error instead of dividing by zero;
+  `tools/fasthenry_compare.py` scores a zero reference Frobenius norm as
+  0 (identical) or infinity (different) instead of NaN, which `max(...)`
+  could otherwise rank by list order.
+- Writing the JSON result to stdout dies quietly on a closed downstream
+  pipe (`fasterhenry deck.inp | head`), instead of panicking with a
+  backtrace and exit status 101.
+- Ground-plane refinement bands never ratchet finer than requested: merging
+  overlapping refinement regions kept the finest *effective* cell, whose
+  `ceil` round-up was fed back into every later merge, so a chain of
+  overlapping regions (every `contact trace` clause, which expands to five
+  abutting lines) compounded into a mesh up to ~70 % finer — and larger —
+  than any region asked for. Merges now track the minimum *requested* cell.
+- A `.equiv` class joining two named contact areas of one plane ties the
+  patches together: each patch carries its own anchor node, and keeping
+  only the first area as the class's landing silently dropped the join —
+  the second patch was never tied in, so a segment landing by position
+  inside it reached nothing but that patch and the deck's declared short
+  did not exist (on a plane split by holes, the port failed "not
+  connected"; without holes, connections FastHenry would place on the
+  second pad were silently relocated to the first).
 - `GroundPlane` contact refinement never coarsens the background mesh:
   a contact band whose requested cell is at or coarser than the background
   cell is clamped up to the background cell count instead of widening
