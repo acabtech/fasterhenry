@@ -23,6 +23,14 @@ class Render(unittest.TestCase):
         h = md("```rust\nlet a = 1 < 2;\n```\n")
         self.assertIn('<pre><code class="language-rust">let a = 1 &lt; 2;\n</code></pre>', h)
 
+    def test_indented_first_list_item_does_not_hang(self):
+        # A list whose first item (or whose every item, or a list after a
+        # paragraph) is indented used to break the item loop without
+        # consuming a line and hang the build forever.
+        self.assertIn("<ul>\n<li>b</li>\n</ul>", md("  - b\n"))
+        self.assertIn("<ol>\n<li>b</li>\n</ol>", md("x\n\n  1. b\n"))
+        self.assertIn("<li>outer", md("- outer\n  - inner\n"))
+
     def test_table_escaped_pipe_and_code_pipe(self):
         h = md("| a | b |\n|---|--:|\n| `x\\|y` | `|t|` |\n")
         self.assertIn("<th>a</th>", h)

@@ -200,6 +200,15 @@ def _blocks(lines, src, seen, hook=None):
             continue
         im = _ITEM.match(line)
         if im:
+            # An indented first item (e.g. "  - b" after a blank line, or a list
+            # whose every item is indented) must not stall the loop: the item
+            # collection below treats a leading indent as "belongs to a parent
+            # item" and would break without consuming a single line, hanging
+            # the build forever. Normalise the opening line's indent away; the
+            # per-item continuation loop already handles nested items itself.
+            if im.group(1):
+                line = line[len(im.group(1)):]
+                im = _ITEM.match(line)
             ordered = im.group(2)[0].isdigit()
             items = []
             while i < n:
