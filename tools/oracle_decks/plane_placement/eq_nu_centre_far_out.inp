@@ -5,7 +5,7 @@ G1 x1=0 y1=0 z1=0 x2=12 y2=0 z2=0 x3=12 y3=7 z3=0 thick=0.2 file=NONE
 + contact initial_grid (4,2)
 + contact equiv_rect Npad (20,3.5,0,0.2,0.2)
 Nsky x=20 y=3.5 z=5
-Nsky2 x=6 y=3.5 z=5
+Nsky2 x=0.7 y=5.9 z=5
 Evia Npad Nsky w=0.2 h=0.2
 Eref Nsky Nsky2 w=0.2 h=0.2
 .external Nsky Nsky2
