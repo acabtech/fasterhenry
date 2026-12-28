@@ -389,9 +389,12 @@ impl IterativeSystem {
         let stats = self.operator.stats();
         let fft_points: usize = stats.fft_dims.iter().product();
         // Krylov basis and work vectors, branch vectors, FFT buffers.
-        let bytes_per_solve = (self.gmres.restart + 4) * self.counts.internal_meshes * 16
-            + 8 * self.counts.filaments * 8
-            + 4 * fft_points * 16;
+        let bytes_per_solve = sweep_bytes_per_solve(
+            self.gmres.restart,
+            self.counts.internal_meshes,
+            self.counts.filaments,
+            fft_points,
+        );
         let concurrent = (SWEEP_MEMORY_BUDGET_BYTES / bytes_per_solve.max(1)).max(1);
         FrequencySweep::new(frequencies)?.evaluate(
             &self.ports,
@@ -549,4 +552,30 @@ fn loop_inductance(filaments: &[Filament], row: &[(usize, f64)]) -> Result<f64, 
         }
     }
     Ok(own + 2.0 * mutual)
+}
+
+/// Memory estimate per concurrent sweep solve, saturating on absurd public
+/// `GmresParams::restart` values instead of overflowing in debug builds.
+fn sweep_bytes_per_solve(
+    restart: usize,
+    internal_meshes: usize,
+    filaments: usize,
+    fft_points: usize,
+) -> usize {
+    restart
+        .saturating_add(4)
+        .saturating_mul(internal_meshes)
+        .saturating_mul(16)
+        .saturating_add(filaments.saturating_mul(64))
+        .saturating_add(fft_points.saturating_mul(64))
+}
+
+#[cfg(test)]
+mod memory_estimate_tests {
+    #[test]
+    fn extreme_restart_saturates_instead_of_overflowing() {
+        let bytes = super::sweep_bytes_per_solve(usize::MAX - 1, 10, 20, 30);
+        assert!(bytes >= 64);
+        assert!(super::sweep_bytes_per_solve(10, 2, 3, 4) > 0);
+    }
 }

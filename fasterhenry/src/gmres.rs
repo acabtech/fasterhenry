@@ -194,7 +194,15 @@ where
                 for k in i + 1..steps {
                     sum -= hessenberg[k][i] * y[k];
                 }
-                y[i] = sum / hessenberg[i][i];
+                // Singular breakdown can leave a zero diagonal pivot while
+                // the residual is not converged: that direction contributes
+                // no finite correction, so keep y[i] zero instead of making x
+                // NaN/inf.
+                y[i] = if hessenberg[i][i].modulus() == 0.0 {
+                    T::zero()
+                } else {
+                    sum / hessenberg[i][i]
+                };
             }
             let mut update = vec![T::zero(); n];
             for (v, &yk) in basis.iter().zip(&y) {
@@ -314,6 +322,27 @@ mod tests {
         a: &'a DMatrix<T>,
     ) -> impl FnMut(&[T]) -> Vec<T> + 'a {
         move |v| (a * DVector::from_column_slice(v)).as_slice().to_vec()
+    }
+
+    #[test]
+    fn singular_zero_pivot_breakdown_does_not_poison_x_with_nan() {
+        let a = DMatrix::<f64>::from_diagonal(&DVector::from_vec(vec![1.0, 0.0]));
+        let b = vec![0.0, 1.0];
+        let mut x = vec![0.0_f64; 2];
+        let params = GmresParams {
+            restart: 4,
+            ..GmresParams::default()
+        };
+        let outcome = gmres(
+            |v| (&a * DVector::from_column_slice(v)).as_slice().to_vec(),
+            |v| v.to_vec(),
+            &b,
+            &mut x,
+            &params,
+        );
+        assert!(!outcome.converged, "{outcome:?}");
+        assert!(x.iter().all(|v| v.is_finite()), "x = {x:?}");
+        assert!(outcome.relative_residual.is_finite(), "{outcome:?}");
     }
 
     #[test]

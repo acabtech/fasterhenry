@@ -466,12 +466,35 @@ impl SkinDepthGrading {
         if target.is_infinite() || extent <= target {
             return 1;
         }
+        // A target that underflowed to zero (or is smaller than any finite
+        // cell) can never satisfy surface <= target: no point scanning up to
+        // max_per_axis (whose cost is O(max_per_axis^2) via graded_weights).
+        if target <= 0.0 {
+            return self.max_per_axis;
+        }
+        if self.ratio == 1.0 {
+            // Uniform cells have exact width extent / count: closed form
+            // instead of an O(max_per_axis^2) scan.
+            let needed = (extent / target).ceil();
+            if !needed.is_finite() || needed >= self.max_per_axis as f64 {
+                return self.max_per_axis;
+            }
+            return (needed as usize).max(2);
+        }
+        let mut previous = f64::INFINITY;
         for count in 2..=self.max_per_axis {
             match graded_surface_extent(extent, count, self.ratio) {
                 Ok(surface) if surface <= target => return count,
                 // The progression overflowed: no larger count can help.
                 Err(_) => return count - 1,
-                Ok(_) => {}
+                Ok(surface) => {
+                    // Once the computed surface width stops shrinking, larger
+                    // counts cannot reach an unreachable target either.
+                    if surface >= previous {
+                        return self.max_per_axis;
+                    }
+                    previous = surface;
+                }
             }
         }
         self.max_per_axis
@@ -2288,5 +2311,27 @@ mod block_tests {
         for (z, &f) in automatic.impedance_ohm.iter().zip(&frequencies) {
             assert_eq!(z, &system.impedance(f).unwrap());
         }
+    }
+}
+
+#[cfg(test)]
+mod skin_depth_count_tests {
+    use super::*;
+
+    #[test]
+    fn skin_depth_count_unreachable_or_underflowed_target_is_bounded() {
+        // Normal geometry, impossible tiny target with ratio 1.3: must finish
+        // fast and return the cap rather than scanning quadratically.
+        let g = SkinDepthGrading::new(1e6, 5e-324, 1.3).with_max_per_axis(100_000);
+        assert_eq!(g.count_for(0.01, 5.8e7), 100_000);
+        // Huge finite frequency makes skin_depth underflow to 0.0.
+        let g0 = SkinDepthGrading::new(1.7e308, 1.0, 1.0).with_max_per_axis(100_000);
+        assert_eq!(g0.count_for(0.01, 5.8e7), 100_000);
+        // ratio = 1 closed form still returns the smallest adequate count.
+        let u = SkinDepthGrading::new(1e6, 1.0, 1.0).with_max_per_axis(10_000);
+        let delta = skin_depth(1e6, 5.8e7);
+        let count = u.count_for(0.01, 5.8e7);
+        assert_eq!(count as f64, (0.01 / delta).ceil());
+        assert!(0.01 / count as f64 <= delta);
     }
 }
