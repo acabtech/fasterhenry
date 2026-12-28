@@ -467,14 +467,21 @@ pub enum PlaneError {
         /// The requested ratio.
         ratio: f64,
     },
-    /// The graded layout would need an absurd number of cells.
+    /// The graded layout would need an absurd number of cells (on one axis
+    /// or across the whole plane).
     #[error(
-        "plane mesh needs more than {limit} cells on one axis: coarsen the contacts or seg1/seg2"
+        "plane mesh needs more than {limit} cells on one axis or across the plane: coarsen the contacts or seg1/seg2"
     )]
     MeshTooLarge {
-        /// The per-axis cell limit.
+        /// The cell-count limit that was exceeded.
         limit: usize,
     },
+    /// A mesh cell edge coincided with or crossed its neighbour because the
+    /// cell width fell below the coordinate's floating-point spacing.
+    #[error(
+        "plane mesh cell size falls below coordinate precision at this position; move the plane closer to the origin or coarsen it"
+    )]
+    CellBelowPrecision,
     /// Inherited from the geometry builder.
     #[error("{source}")]
     Geometry {
@@ -487,6 +494,8 @@ pub enum PlaneError {
 /// Upper bound on the cells one axis may hold, so a pathologically fine
 /// contact region reports an error instead of exhausting memory.
 const MAX_AXIS_CELLS: usize = 100_000;
+/// Total live-cell budget of a meshed plane, matching the deck/JSON limit.
+const MAX_PLANE_CELLS: usize = 1_000_000;
 
 /// A refined band on one axis: `start … end` cut into `cells` uniform
 /// cells, with the cells outside growing by `ratio` each.
@@ -741,7 +750,7 @@ fn axis_edges(
     if bands.is_empty() {
         let mut edges: Vec<f64> = (0..background).map(|i| lo + i as f64 * coarse).collect();
         edges.push(hi);
-        return Ok(edges);
+        return checked_edges(edges);
     }
     bands.sort_by(|a, b| a.start.total_cmp(&b.start));
     // Bands that overlap — or sit closer than one fine cell — become one
@@ -809,6 +818,15 @@ fn axis_edges(
         return Err(PlaneError::MeshTooLarge {
             limit: MAX_AXIS_CELLS,
         });
+    }
+    checked_edges(edges)
+}
+
+/// Refuse a mesh whose edges failed to stay strictly increasing (a cell
+/// narrower than the coordinate's ULP collapses two edges together).
+fn checked_edges(edges: Vec<f64>) -> Result<Vec<f64>, PlaneError> {
+    if !edges.windows(2).all(|w| w[1] > w[0]) {
+        return Err(PlaneError::CellBelowPrecision);
     }
     Ok(edges)
 }
@@ -923,20 +941,48 @@ impl GroundPlane {
                 } else {
                     end
                 };
+                // Refinement never coarsens: a requested cell at or above
+                // the background cell is already met, so clamp the band's
+                // cell count to at least the background resolution on that
+                // span (and never below its own requested cell count).
+                let coarse = (self.hi[axis] - self.lo[axis]) / [self.nx, self.ny][axis] as f64;
+                let cells = cells_no_coarser_than(end - start, fine)
+                    .max(cells_no_coarser_than(end - start, coarse));
                 bands.push(Band {
                     start,
                     end,
-                    cells: cells_no_coarser_than(end - start, fine),
+                    cells,
                     ratio: contact.ratio[axis],
                 });
             }
         }
+        if self
+            .nx
+            .checked_mul(self.ny)
+            .is_none_or(|cells| cells > MAX_PLANE_CELLS)
+        {
+            return Err(PlaneError::MeshTooLarge {
+                limit: MAX_PLANE_CELLS,
+            });
+        }
         let [x_bands, y_bands] = bands;
-        Ok(PlaneMesh {
+        let mesh = PlaneMesh {
             x: axis_edges(self.lo[0], self.hi[0], self.nx, x_bands)?,
             y: axis_edges(self.lo[1], self.hi[1], self.ny, y_bands)?,
             z: self.z_top - self.thickness / 2.0,
-        })
+        };
+        // Cap the cell product before any caller allocates an nx*ny table
+        // (ties() and build_into_narrowed allocate per cell, not per axis).
+        if mesh
+            .nx()
+            .checked_mul(mesh.ny())
+            .is_none_or(|cells| cells > MAX_PLANE_CELLS)
+        {
+            return Err(PlaneError::MeshTooLarge {
+                limit: MAX_PLANE_CELLS,
+            });
+        }
+        Ok(mesh)
     }
 
     /// Whether a cell is removed by any hole. `bounds` is the cell's own
@@ -2287,6 +2333,82 @@ mod tests {
                 "{cells} cells across the region"
             );
         }
+    }
+
+    #[test]
+    fn coarse_contact_never_coarsens_background_cells() {
+        let base = GroundPlane {
+            lo: [0.0, 0.0],
+            hi: [10e-3, 6e-3],
+            z_top: 0.0,
+            thickness: 35e-6,
+            nx: 100,
+            ny: 60,
+            sigma: 5.8e7,
+            ..GroundPlane::default()
+        };
+        let plain = base.mesh().unwrap();
+        let mut local = base.clone();
+        local.contacts = vec![ContactRegion::new(
+            [4e-3, 2e-3],
+            [6e-3, 4e-3],
+            [10, 10],
+            1.25,
+        )];
+        let m = local.mesh().unwrap();
+        assert!(m.nx() >= plain.nx());
+        for w in m.x_edges().windows(2) {
+            assert!(w[1] - w[0] <= 1e-4 * (1.0 + 1e-9), "cell {}", w[1] - w[0]);
+        }
+        // A band spanning the whole x axis with coarser-than-background cells
+        // clamps to the background count and is dropped as a no-op band.
+        let mut whole = base.clone();
+        whole.contacts = vec![ContactRegion::new(
+            [0.0, 2e-3],
+            [10e-3, 4e-3],
+            [2, 10],
+            100.0,
+        )];
+        assert_eq!(whole.mesh().unwrap().nx(), 100);
+    }
+
+    #[test]
+    fn product_cap_and_sub_ulp_cells_fail_cleanly_before_allocation() {
+        let mut big = GroundPlane {
+            lo: [0.0, 0.0],
+            hi: [10e-3, 10e-3],
+            z_top: 0.0,
+            thickness: 35e-6,
+            nx: 11,
+            ny: 11,
+            sigma: 5.8e7,
+            ..GroundPlane::default()
+        };
+        big.contacts = vec![ContactRegion::centred([5e-3, 5e-3], 2e-3, 20_000, 2.0)];
+        assert_eq!(
+            big.mesh().unwrap_err(),
+            PlaneError::MeshTooLarge {
+                limit: MAX_PLANE_CELLS
+            }
+        );
+        let mut sub_ulp = GroundPlane {
+            lo: [1e9, 1e9],
+            hi: [1e9 + 1e-6, 1e9 + 1e-6],
+            z_top: 0.0,
+            thickness: 35e-6,
+            nx: 11,
+            ny: 11,
+            sigma: 5.8e7,
+            ..GroundPlane::default()
+        };
+        assert_eq!(sub_ulp.mesh().unwrap_err(), PlaneError::CellBelowPrecision);
+        sub_ulp.contacts = vec![ContactRegion::centred(
+            [1e9 + 5e-7, 1e9 + 5e-7],
+            2e-7,
+            4,
+            1.0,
+        )];
+        assert!(sub_ulp.mesh().is_err());
     }
 
     /// Many individually-affordable regions must not add up to an
