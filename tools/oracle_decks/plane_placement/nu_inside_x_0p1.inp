@@ -1,4 +1,4 @@
-* Self-authored black-box probe (#187 / acabtech#4): 0.1 mm inside x=0 edge (nearby control for the silent exit)
+* Self-authored black-box probe (#187 / acabtech#4): 0.1 mm inside x=0 edge (nearby control for silent-exit probes)
 .units mm
 .default sigma=5.8e4
 G1 x1=0 y1=0 z1=0 x2=12 y2=0 z2=0 x3=12 y3=7 z3=0 thick=0.2 file=NONE
