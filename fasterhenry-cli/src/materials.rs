@@ -198,7 +198,11 @@ pub struct SegmentConductivity {
     pub assumptions: &'static str,
     /// The segment's declared σ in S/m: the bulk reference conductivity.
     pub reference_sigma_s_per_m: f64,
-    /// The volume-resistivity coefficient α in K⁻¹, when one was supplied.
+    /// The volume-resistivity coefficient α in K⁻¹ applied relative to
+    /// `reference_temperature_k`, when one was supplied. For a built-in
+    /// coefficient applied with a different `reference_temperature_k` than
+    /// its published anchor, this is the coefficient referred to that
+    /// reference temperature (so `temperature_ratio = 1 + alpha_per_k·(T − Tref)`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alpha_per_k: Option<f64>,
     /// Where the applied α came from when it was not the assignment's own:
@@ -322,6 +326,18 @@ impl Material {
                  Metals (polycrystalline bulk): the 273-293 K secant of rho(273 K) = 4.82 \
                  and rho(293 K) = 5.28 uOhm cm, anchored at 273 K",
             )),
+            Self::Ru | Self::Co => None,
+        }
+    }
+
+    /// Temperature `T_a` (K) at which [`built_in_alpha_per_k`](Self::built_in_alpha_per_k)'s
+    /// coefficient is defined: 293.15 K (20 °C) for Cu and 273.15 K (0 °C,
+    /// the table's 273 K point) for Al and W — `None` for metals without a
+    /// built-in coefficient.
+    pub fn built_in_alpha_anchor_k(self) -> Option<f64> {
+        match self {
+            Self::Cu => Some(293.15),
+            Self::Al | Self::W => Some(273.15),
             Self::Ru | Self::Co => None,
         }
     }
@@ -457,6 +473,9 @@ fn resolve_segment(
     let name = format!("conductivity: segment {index} ({material:?})");
 
     let alpha_source: Option<&'static str>;
+    // Anchor temperature of a built-in alpha, when it differs from the
+    // user's reference temperature and must be referred to Tref.
+    let mut anchor: Option<f64> = None;
     let alpha = match assignment.alpha_per_k {
         Some(alpha) if !alpha.is_finite() => {
             return Err(format!(
@@ -476,6 +495,7 @@ fn resolve_segment(
         None => match material.built_in_alpha_per_k() {
             Some((built_in, source)) => {
                 alpha_source = Some(source);
+                anchor = material.built_in_alpha_anchor_k();
                 Some(built_in)
             }
             None => {
@@ -487,6 +507,25 @@ fn resolve_segment(
                 ));
             }
         },
+    };
+    // A built-in alpha belongs to the law rho(T) = rho(T_a)[1 + a(T - T_a)]
+    // anchored at its published temperature T_a. If the segment's sigma is
+    // stated at a different reference temperature Tref, referring alpha to
+    // Tref as alpha_eff = a / [1 + a(Tref - T_a)] makes the echoed
+    // [1 + alpha_per_k(T - Tref)] law reproduce that anchored curve (and
+    // gives back rho(T_a) at T = T_a rather than assuming rho(Tref) is rho(T_a)).
+    let alpha = match (alpha, anchor) {
+        (Some(a), Some(t_a)) if t_a != model.reference_temperature_k => {
+            let denom = 1.0 + a * (model.reference_temperature_k - t_a);
+            if !(denom.is_finite() && denom > 0.0) {
+                return Err(format!(
+                    "{name}: built-in alpha cannot be referred to reference temperature {} K from its anchor {} K",
+                    model.reference_temperature_k, t_a
+                ));
+            }
+            Some(a / denom)
+        }
+        other => other.0,
     };
     let temperature_ratio =
         1.0 + alpha.unwrap_or(0.0) * (model.temperature_k - model.reference_temperature_k);
@@ -964,10 +1003,16 @@ mod tests {
             let problem = modeled(1e-4, 3.5e-5, 1.0 / (rho_293 * 1e-8), model);
             let report = effective_conductivity(&problem).unwrap().unwrap();
             let entry = &report.segments[0];
-            assert_eq!(entry.alpha_per_k, Some(alpha));
+            // Referred from the 273.15 K anchor to the segment's 293.15 K Tref.
+            let expected_alpha = alpha / (1.0 + alpha * 20.0);
+            assert!((entry.alpha_per_k.unwrap() - expected_alpha).abs() < 1e-15);
+            assert!(
+                (entry.temperature_ratio - (1.0 + expected_alpha * (273.15 - 293.15))).abs()
+                    < 1e-14
+            );
             assert_eq!(entry.alpha_source, Some(source));
             let error = relative_error(solved_microhm_cm(&problem), rho_273_published);
-            assert!(error < 0.02, "{material:?}: {error:.4}");
+            assert!(error < 1e-4, "{material:?}: {error:.6}");
         }
 
         // An explicit alpha_per_k is kept as the user's own, uncited.
@@ -984,6 +1029,28 @@ mod tests {
         refused.temperature_k = 373.15;
         let error = effective_conductivity(&modeled(1e-4, 3.5e-5, 5.8e7, refused)).unwrap_err();
         assert!(error.contains("alpha_per_k"), "{error}");
+    }
+
+    #[test]
+    fn built_in_alpha_is_referred_from_its_anchor_to_a_different_tref() {
+        // Copper's built-in 0.003947/K is NBS's coefficient at 20 C (293.15 K).
+        // A segment whose sigma was stated at 0 C (rho = 1.5880 uOhm cm)
+        // must still land on rho(20 C) = 1.7241 uOhm cm when solved at 20 C.
+        let mut model = assignment(Material::Cu, None);
+        model.temperature_k = 293.15;
+        model.reference_temperature_k = 273.15;
+        let sigma_0c = 1.0 / (1.7241e-8 * (1.0 - 0.003_947 * 20.0));
+        let problem = modeled(1e-4, 3.5e-5, sigma_0c, model.clone());
+        let report = effective_conductivity(&problem).unwrap().unwrap();
+        let entry = &report.segments[0];
+        assert!(entry.alpha_source.is_some());
+        assert!(relative_error(solved_microhm_cm(&problem), 1.7241) < 1e-12);
+        // Starting from the table-rounded 1.5880 uOhm cm also lands within 1 ppm.
+        let rounded = modeled(1e-4, 3.5e-5, 1.0 / 1.5880e-8, model);
+        assert!(relative_error(solved_microhm_cm(&rounded), 1.7241) < 1e-6);
+        // The echoed alpha and temperature_ratio satisfy the documented law.
+        let a = entry.alpha_per_k.unwrap();
+        assert!((entry.temperature_ratio - (1.0 + a * 20.0)).abs() < 1e-14);
     }
 
     /// With size effects on, an `al` or `w` segment keeps its bulk

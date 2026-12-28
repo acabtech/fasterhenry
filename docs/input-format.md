@@ -252,8 +252,13 @@ Circular 31, standard annealed copper at 20 °C), `al` 0.004 82 /K and `w`
 0.004 77 /K (CRC Handbook "Electrical Resistivity of Pure Metals",
 polycrystalline bulk; the 273–293 K secants, anchored at 273 K). `ru` and
 `co` have none: for them the temperature change still requires an explicit
-`alpha_per_k`. The run's result JSON cites the built-in coefficient it used
-(`alpha_source`).
+`alpha_per_k`. Each built-in coefficient is anchored at its published
+temperature (`cu` at 293.15 K / 20 °C, `al` and `w` at 273.15 K / the table's
+273 K point). If `reference_temperature_k` differs from that anchor, the
+coefficient is referred to `reference_temperature_k` so the linear law still
+reproduces the anchored resistivity curve (`alpha_per_k` in the result JSON is
+the referred coefficient, keeping `temperature_ratio = 1 + alpha_per_k·(T − Tref)`).
+The run's result JSON cites the built-in coefficient it used (`alpha_source`).
 
 So a Cu line whose `sigma` is stated at 20 °C, solved at 85 °C with its size
 effect, is assigned with:
