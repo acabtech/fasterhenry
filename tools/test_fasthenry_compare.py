@@ -173,5 +173,32 @@ class UnreadableJsonTests(unittest.TestCase):
                 self.assertEqual(row["fasthenry"], "ok")
 
 
+class LaunchAndTableTests(unittest.TestCase):
+    def test_missing_binary_is_per_deck_and_does_not_abort(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            write_exe(root / "ours", OURS_STUB)
+            (root / "deck.inp").write_text("title\n")
+            args = argparse.Namespace(
+                fasthenry=str(root / "bin" / "missing"), fasterhenry=str(root / "ours"),
+                timeout=10, single_thread=False)
+            row = fc.one_deck(str(root / "deck.inp"), args)
+        self.assertEqual(row["fasthenry"], "failed (could not start)")
+        self.assertEqual(row["fasterhenry"], "ok")
+        self.assertIn("FastHenry failed (could not start)", fc.table([row]))
+
+    def test_table_handles_none_counts_and_pipe_in_deck_name(self) -> None:
+        row = {"deck": "two|ports\n.inp", "fasthenry": "ok", "fasterhenry": "ok",
+               "filaments": None, "fasthenry_filaments": None}
+        line = fc.table([row]).splitlines()[-1]
+        self.assertNotIn("None", line)
+        self.assertIn("two\\|ports .inp", line)
+        self.assertIn("| — / — |", line)
+
+    def test_empty_our_sweep_reports_clear_compare_error(self) -> None:
+        with self.assertRaisesRegex(ValueError, "sweep is empty"):
+            fc.compare(["a"], [(1.0, [[1.0]])], ["a"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

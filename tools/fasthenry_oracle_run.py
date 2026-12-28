@@ -47,6 +47,7 @@ def run_deck(fasthenry, deck, out_root, timeout):
         shutil.copyfile(deck, local)
         start = time.monotonic()
         timed_out = False
+        spawn_error = None
         try:
             proc = subprocess.run(
                 [fasthenry, os.path.basename(deck)],
@@ -62,9 +63,14 @@ def run_deck(fasthenry, deck, out_root, timeout):
             rc = None
             stdout = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
             stderr = e.stderr.decode(errors="replace") if isinstance(e.stderr, bytes) else (e.stderr or "")
+        except OSError as e:
+            # Record per deck (exception class only) rather than aborting a
+            # whole oracle corpus run on one launch failure.
+            rc, stdout, stderr = None, "", ""
+            spawn_error = type(e).__name__
         secs = time.monotonic() - start
         os.remove(local)
-        produced = sorted(os.listdir(run_dir))
+        produced = sorted(f for f in os.listdir(run_dir) if os.path.isfile(os.path.join(run_dir, f)))
         files_out = os.path.join(out, "files")
         os.makedirs(files_out)
         for f in produced:
@@ -82,6 +88,8 @@ def run_deck(fasthenry, deck, out_root, timeout):
         "seconds": round(secs, 3),
         "files": produced,
     }
+    if spawn_error is not None:
+        result["spawn_error"] = spawn_error
     with open(os.path.join(out, "result.json"), "w") as fh:
         json.dump(result, fh, indent=2)
         fh.write("\n")
@@ -96,9 +104,14 @@ def main(argv=None):
     ap.add_argument("deck_dir")
     args = ap.parse_args(argv)
 
+    try:
+        entries = os.listdir(args.deck_dir)
+    except OSError:
+        print(f"cannot list deck directory {args.deck_dir}", file=sys.stderr)
+        return 2
     decks = sorted(
         os.path.join(args.deck_dir, f)
-        for f in os.listdir(args.deck_dir)
+        for f in entries
         if f.endswith(".inp") and os.path.isfile(os.path.join(args.deck_dir, f))
     )
     if not decks:

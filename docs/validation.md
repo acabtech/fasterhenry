@@ -483,7 +483,7 @@ question below is about the corpus deck's resolution, so the coarse end of
 the ladder has to sit there.
 
 The reported changes use exactly the metric behind the corpus table's
-agreement column — `rel_frobenius` at `tools/fasthenry_compare.py:107`,
+agreement column — `rel_frobenius` in `tools/fasthenry_compare.py`,
 `‖ours − ref‖_F / ‖ref‖_F` — so the numbers are directly comparable with the
 1.2e-2 they bound. Each step uses the **next finer level as the reference**.
 Three are reported per step:

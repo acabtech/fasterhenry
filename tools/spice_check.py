@@ -31,9 +31,17 @@ def main() -> int:
             print(f"::error::{cir_path}: no line matching {pat!r}")
             return 1
 
-    name, _, n = subckt(cir)
+    result = json.loads(json_path.read_text())
+    freqs = result.get("frequencies_hz") or []
+    if not freqs or not result.get("impedance_ohm"):
+        print(f"::error::{json_path}: JSON sweep is empty")
+        return 1
+    if abs(freqs[0] - freq) > 1e-9 * max(abs(freq), 1e-12):
+        print(f"::error::{json_path}: sweep starts at {freqs[0]} Hz, not {freq}")
+        return 1
 
-    z = json.loads(json_path.read_text())["impedance_ohm"][0]
+    name, _, n = subckt(cir)
+    z = result["impedance_ohm"][0]
     for j in range(n):  # drive port j (column j of Z); the others stay open
         deck = ac_deck(cir, "stamp check", j, [freq])
         with tempfile.TemporaryDirectory() as tmp:

@@ -72,5 +72,21 @@ class OracleRunTest(unittest.TestCase):
         self.assertEqual(runner.main(["--fasthenry", self.stub, "--out", self.out, self.decks]), 2)
 
 
+    def test_missing_deck_dir_is_usage_error(self):
+        rc = runner.main(["--fasthenry", self.stub, "--out", self.out,
+                          os.path.join(self.tmp.name, "no-such-decks")])
+        self.assertEqual(rc, 2)
+
+    def test_unstartable_binary_is_recorded_per_deck(self):
+        self.deck("a.inp", ".end\n")
+        rc = runner.main(["--fasthenry", os.path.join(self.tmp.name, "missing-fh"),
+                          "--out", self.out, self.decks])
+        self.assertEqual(rc, 0)
+        r = self.result("a")
+        self.assertEqual(r["exit_status"], None)
+        self.assertFalse(r["timed_out"])
+        self.assertEqual(r["spawn_error"], "FileNotFoundError")
+
+
 if __name__ == "__main__":
     unittest.main()

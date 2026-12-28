@@ -104,6 +104,10 @@ def run(cmd, cwd, timeout, env=None):
                            timeout=timeout, env=env, errors="replace")
     except subprocess.TimeoutExpired:
         return None, "", "", time.perf_counter() - start
+    except OSError:
+        # Binary missing or not executable: distinguish from timeout (None)
+        # and exit codes (int) so one_deck can record it per deck.
+        return "spawn-error", "", "", time.perf_counter() - start
     return p.returncode, p.stdout, p.stderr, time.perf_counter() - start
 
 
@@ -119,6 +123,8 @@ def compare(fh_names, fh_sweeps, our_names, our_sweeps):
     # Never fall back to positional matching: a silent misalignment would
     # publish a wrong agreement number.
     # Messages carry counts only, never the labels (they come from the deck).
+    if not our_sweeps:
+        raise ValueError("fasterhenry sweep is empty")
     if not fh_names or sorted(fh_names) != sorted(our_names):
         raise ValueError(
             f"port names differ ({len(fh_names)} FastHenry vs {len(our_names)} fasterhenry)")
@@ -164,6 +170,8 @@ def one_deck(deck, args):
         zc = os.path.join(fh_dir, "Zc.mat")
         if rc is None:
             row["fasthenry"] = "timeout"
+        elif rc == "spawn-error":
+            row["fasthenry"] = "failed (could not start)"
         elif rc != 0 or not os.path.exists(zc):
             row["fasthenry"] = f"failed (exit {rc})"
         else:
@@ -180,6 +188,8 @@ def one_deck(deck, args):
         rc, _, err, secs = run(cmd, our_dir, args.timeout)
         if rc is None:
             row["fasterhenry"] = "timeout"
+        elif rc == "spawn-error":
+            row["fasterhenry"] = "failed (could not start)"
         elif rc != 0:
             # stderr can quote deck tokens; report only the exit code.
             row["fasterhenry"] = f"parse/solve error (exit {rc})"
@@ -232,9 +242,13 @@ def table(rows):
             status.append(r["compare_error"])
         lo = r.get("err_lowest_f")
         worst = r.get("err_worst")
+        ours_f = r.get("filaments")
+        fh_f = r.get("fasthenry_filaments")
+        deck_cell = str(r["deck"]).replace("|", "\\|").replace("\n", " ")
         out.append("| {} | {} / {} | {} | {} | {} | {} | {} | {} |".format(
-            r["deck"],
-            r.get("filaments", "—"), r.get("fasthenry_filaments", "—"),
+            deck_cell,
+            "—" if ours_f is None else ours_f,
+            "—" if fh_f is None else fh_f,
             fmt_s(r.get("fasthenry_s")), fmt_s(r.get("fasterhenry_s")),
             fmt_s(r.get("fasterhenry_1t_s")),
             f"{lo[1]:.1e} ({lo[0]:.3g} Hz)" if lo else "—",

@@ -107,7 +107,10 @@ def run_deck(binary, name):
             times.append(time.perf_counter() - t0)
             if proc.returncode != 0:
                 return None, (proc.stderr.strip() or f"exit status {proc.returncode}")[-600:], times
-            res = json.loads(out.read_text())
+            try:
+                res = json.loads(out.read_text())
+            except (OSError, ValueError) as exc:
+                return None, f"unreadable JSON ({type(exc).__name__})", times
     return res, None, times
 
 
