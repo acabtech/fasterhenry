@@ -87,6 +87,49 @@ enforces this over every published document.
   zero-length error on its `E` line. `counts.nodes` in a result counts
   every declared node that a reference keeps.
 
+### Fixed
+
+- `gmres` no longer reports `converged: true` when the residual is entirely
+  NaN (or zero and NaN): the scaled-norm helper used `f64::max`, which skips
+  NaN, yielding `0.0 <= tolerance`. Such residuals now propagate NaN and end
+  in non-convergence as documented.
+- Precorrected-FFT grid sizing clamps its float-to-integer grid-dimension
+  conversion and saturates dimension products before the `MAX_FFT_POINTS`
+  guard, so an extreme `grid_spacing` (such as `1e-300` m or an enormous
+  `cells_per_filament`) returns `PfftError::GridTooLarge` instead of a debug
+  overflow panic or wrapped dimensions that crash later.
+- `Discretization::filament_count` checks per-segment `nw * nh` products and
+  returns `SolveError::Discretize` (`DiscretizeError::Overflow`) instead of
+  panicking or wrapping on non-empty geometries; total sums saturate at
+  `usize::MAX`.
+- `.inp` decks: a ground plane that discretizes to zero bars with no `E`
+  segments (for example, wholly holed) reports a clean error instead of
+  panicking on an empty subdivision list; `.inp` plane meshes enforce the
+  same 1,000,000-cell per-plane and all-planes budget as JSON problems before
+  allocating cells, and uniform `seg1`/`seg2` axes enforce the 100,000-cell
+  per-axis limit previously only applied to graded axes.
+- `.inp` grammar consistency: `.contact` trailing fields and extension-form
+  `G` fields accept whitespace around `=` (and spaced `sigma=`/`rho=` are
+  conflict-checked); `.couples all` is matched with exact case so
+  `.couples ALL` names a group literally called `ALL` rather than silently
+  coupling every pair; extension-form `G` rejects `thickness <= 0` and tilted
+  top surfaces (`z1 != z2`) with line-numbered errors naming the plane.
+- `--fasthenry-compat` plane landings: `contact equiv_rect` / `connection`
+  now always tie the port onto the rectangle's own live-cell equipotential
+  node (when one exists) as well as the caught intersection representatives,
+  and a `.contact` directive marks its plane nonuniform so refinement by
+  `.contact` gets the same grid-intersection landing as inline `contact`
+  clauses. Native mode is unchanged.
+- Conductivity temperature model: a built-in `alpha_per_k` (used when omitted
+  while the temperature changes) is now referred from its published anchor
+  (293.15 K for `cu`, 273.15 K for `al`/`w`) to the segment's
+  `reference_temperature_k` when they differ, so `rho(T)` reproduces the
+  anchored physical law instead of scaling `rho(Tref)` by an unshifted ratio.
+- `tools/fasthenry_compare.py`: a deck whose `fasterhenry` run exits 0 without
+  producing readable `--json` output is reported per deck as `unreadable
+  JSON` (with only the exception class name recorded) rather than raising an
+  unhandled exception that aborts the rest of a corpus comparison.
+
 ## [0.2.1] - 2026-12-24
 
 ### Added
