@@ -811,8 +811,6 @@ fn axis_edges(
 /// where each class's one tie node sits.
 #[derive(Clone, Debug)]
 struct Ties {
-    /// The representative region of each declared region.
-    root: Vec<usize>,
     /// The representative region of each cell, `[i][j]`; `None` where the
     /// cell is holed or no region ties it.
     cell: Vec<Vec<Option<usize>>>,
@@ -953,7 +951,6 @@ impl GroundPlane {
         let mut cell: Vec<Vec<Option<usize>>> = (0..nx).map(|_| vec![None; ny]).collect();
         if self.equipotentials.is_empty() {
             return Ties {
-                root,
                 cell,
                 node_at: Vec::new(),
             };
@@ -1003,11 +1000,7 @@ impl GroundPlane {
             .zip(&tied)
             .map(|(sum, &tied)| (tied > 0).then(|| sum.map(|total| total / tied as f64)))
             .collect();
-        Ties {
-            root,
-            cell,
-            node_at,
-        }
+        Ties { cell, node_at }
     }
 
     /// The node every live cell of equipotential region `index` shares, as
@@ -1036,12 +1029,26 @@ impl GroundPlane {
             self.equipotentials.len()
         );
         let mesh = self.mesh()?;
-        let mut ties = self.ties(&mesh);
-        let root = find(&mut ties.root, index);
-        for (i, column) in ties.cell.iter().enumerate() {
-            for (j, class) in column.iter().enumerate() {
-                if *class == Some(root) {
-                    return Ok(centres[i][j]);
+        let region = &self.equipotentials[index];
+        // The builder assigned every live cell of a merged equipotential
+        // group the same node id (`build_into`), and a rectangle joins
+        // another only through a shared live cell — so scanning *this*
+        // rectangle's own live cells finds the shared id, even when the
+        // group's node position sits outside the rectangle. A direct scan
+        // needs no class reconstruction: no union-find build, no
+        // plane-sized class table, no discarded node positions.
+        for (i, column) in centres.iter().enumerate() {
+            for (j, node) in column.iter().enumerate() {
+                let Some(node) = node else { continue };
+                if i >= mesh.nx() || j >= mesh.ny() {
+                    continue;
+                }
+                let centre = mesh.centre(i, j);
+                if self.holed(centre, mesh.cell_bounds(i, j)) {
+                    continue;
+                }
+                if region.ties(centre) {
+                    return Ok(Some(*node));
                 }
             }
         }
@@ -1563,6 +1570,31 @@ mod tests {
         assert!(centres[2][1].is_none());
         assert_eq!(geometry.nodes().len(), 14);
         assert_eq!(plane.equipotential_node(&centres, 0).unwrap(), None);
+    }
+
+    /// A rectangle whose first covered cell is a hole and whose next
+    /// covered cell is live ties the live cell: the scan skips the hole and
+    /// finds the builder's shared id inside the rectangle itself.
+    #[test]
+    fn an_equipotential_skips_a_leading_hole_to_its_live_cell() {
+        let mut geometry = Geometry::new();
+        let mut plane = test_plane();
+        // Cell (0, 0) — centre (1, 1) mm — is holed; the rectangle covers
+        // cells (0, 0) and (1, 0).
+        plane.holes.push(Hole::Point { at: [1e-3, 1e-3] });
+        plane
+            .equipotentials
+            .push(Equipotential::new([0.2e-3, 0.2e-3], [3.6e-3, 2e-3]));
+        let centres = plane.build_into(&mut geometry).unwrap();
+        assert!(centres[0][0].is_none());
+        // The only live cell the rectangle ties is (1, 0), and its node is
+        // what a deck naming this contact area gets.
+        assert_eq!(
+            plane.equipotential_node(&centres, 0).unwrap(),
+            centres[1][0],
+            "the live cell behind the hole is found"
+        );
+        assert!(centres[1][0].is_some());
     }
 
     /// Two rectangles that tie a cell in common are one equipotential —
