@@ -50,10 +50,20 @@ pub const FALLBACK_SUBCKT_NAME: &str = "fasterhenry";
 /// that is not valid UTF-8 is read lossily first, so the mapping stays
 /// deterministic. Simple stems such as `spiral` pass through unchanged.
 pub fn subckt_name_from_path(path: &Path) -> String {
-    let name: String = path
+    let stem = path
         .file_stem()
         .map(|stem| stem.to_string_lossy())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    sanitize_subckt_name(&stem)
+}
+
+/// Sanitizes an explicit subcircuit name (not a path): every character
+/// outside ASCII `[A-Za-z0-9_]` becomes `_`, and an empty result yields
+/// [`FALLBACK_SUBCKT_NAME`]. Unlike [`subckt_name_from_path`], `/` in the
+/// name does not truncate everything before it and `""` never becomes
+/// `"_inp"`.
+pub fn sanitize_subckt_name(raw: &str) -> String {
+    let name: String = raw
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '_' {

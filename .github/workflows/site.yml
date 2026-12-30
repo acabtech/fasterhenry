@@ -7,6 +7,8 @@ on:
       - "docs/**"
       - "fasterhenry-cli/README.md"
       - "scripts/deploy-site.sh"
+      - "scripts/check-wasm.mjs"
+      - "fasterhenry-wasm/**"
       - ".github/workflows/site.yml"
   push:
     branches: [main]
@@ -15,6 +17,8 @@ on:
       - "docs/**"
       - "fasterhenry-cli/README.md"
       - "scripts/deploy-site.sh"
+      - "scripts/check-wasm.mjs"
+      - "fasterhenry-wasm/**"
       - ".github/workflows/site.yml"
   workflow_dispatch:
   schedule:
@@ -40,6 +44,13 @@ jobs:
         run: scripts/deploy-site.sh --no-deploy
       - name: Renderer tests
         run: python3 -m unittest discover -s site
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check committed WASM solver behavior
+        # Catches a stale site/assets/wasm/fasterhenry_wasm.wasm without
+        # byte-comparing against a floating-stable rebuild.
+        run: node scripts/check-wasm.mjs site/assets/wasm/fasterhenry_wasm.wasm
       - name: Check the build output
         run: |
           set -euo pipefail

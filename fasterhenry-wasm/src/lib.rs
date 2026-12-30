@@ -9,7 +9,6 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
-use std::path::Path;
 use std::time::Instant;
 
 use fasterhenry::{
@@ -17,13 +16,20 @@ use fasterhenry::{
 };
 use fasterhenry_cli::inp::{self, ParseOptions};
 use fasterhenry_cli::materials::{Conductivity, ConductivityReport};
-use fasterhenry_cli::spice::{subckt_name_from_path, write_spice_subckt, FALLBACK_SUBCKT_NAME};
+use fasterhenry_cli::spice::{sanitize_subckt_name, write_spice_subckt, FALLBACK_SUBCKT_NAME};
 use fasterhenry_cli::{assemble_system, currents_block, currents_frequency_summary, Problem};
 use num_complex::Complex;
 use serde::{Deserialize, Serialize};
 
 /// Default upper bound on filament count for interactive browser solves.
 pub const DEFAULT_MAX_FILAMENTS: usize = 4_000;
+
+/// Absolute ceiling on the filament count a request may allow itself,
+/// even when the caller overrides `max_filaments`: a hand-crafted message
+/// must not direct the browser worker to build a mesh that exhausts the
+/// tab's memory. The default interactive budget is
+/// [`DEFAULT_MAX_FILAMENTS`]; this bound is ~12× looser.
+pub const HARD_MAX_FILAMENTS: usize = 50_000;
 
 /// One in-memory PEEC extraction and 3-D current-density solve request.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -156,6 +162,22 @@ pub fn solve_request(req: SolveRequest) -> SolveResponse {
 
 /// Parses a JSON [`SolveRequest`] string and serializes the [`SolveResponse`].
 pub fn solve_json_str(input: &str) -> String {
+    // Check `deck`/`problem` exclusivity on the raw JSON before deserializing
+    // `problem` into `Problem`: otherwise a request carrying both `deck` and a
+    // malformed `problem` gets a serde lecture about `problem`'s fields
+    // instead of being told the two fields are mutually exclusive.
+    let both_present = serde_json::from_str::<serde_json::Value>(input)
+        .ok()
+        .is_some_and(|value| {
+            value.get("deck").is_some_and(|v| !v.is_null())
+                && value.get("problem").is_some_and(|v| !v.is_null())
+        });
+    if both_present {
+        return serde_json::to_string(&SolveResponse::Error {
+            error: "provide either `deck` or `problem`, not both".to_string(),
+        })
+        .expect("a string error serializes");
+    }
     let response = match serde_json::from_str::<SolveRequest>(input) {
         Ok(req) => solve_request(req),
         Err(err) => SolveResponse::Error {
@@ -213,7 +235,10 @@ fn run_inner(req: SolveRequest) -> Result<SolvePayload, String> {
     // Counted before the planes are built: a few bytes of JSON can ask for
     // more bars than the module has memory for.
     let filament_count = problem.resolved_filament_count()?;
-    let max_filaments = req.max_filaments.unwrap_or(DEFAULT_MAX_FILAMENTS);
+    let max_filaments = req
+        .max_filaments
+        .unwrap_or(DEFAULT_MAX_FILAMENTS)
+        .min(HARD_MAX_FILAMENTS);
     if filament_count > max_filaments {
         return Err(format!(
             "geometry discretizes to {filament_count} filaments, exceeding the browser interactive \
@@ -226,6 +251,20 @@ fn run_inner(req: SolveRequest) -> Result<SolvePayload, String> {
     let system = assemble_system(&problem, req.solver)?;
 
     warnings.extend(system.warnings());
+    // Validate the excitation against the port count BEFORE paying for the
+    // sweep, sharing the CLI's validation and wording (minus its CLI flag
+    // prefix, which means nothing in the browser console).
+    let n_ports = problem.ports.len();
+    let excitation: Vec<Complex<f64>> = match req.excitation {
+        Some(raw) => raw
+            .into_iter()
+            .map(|[re, im]| Complex::new(re, im))
+            .collect(),
+        None => unit_excitation(n_ports),
+    };
+    fasterhenry_cli::check_excitation(&excitation, n_ports)
+        .map_err(|m| m.strip_prefix("--excitation: ").unwrap_or(&m).to_string())?;
+
     // One reduction serves the sweep and the currents of a long dense sweep.
     let (sweep_result, sweep_currents) = system.sweep_for_currents(&frequencies)?;
     // An overflow (e.g. an extreme excitation) must be an error, not an
@@ -234,39 +273,10 @@ fn run_inner(req: SolveRequest) -> Result<SolvePayload, String> {
         .check_finite()
         .map_err(|error| format!("the solve produced a non-finite result: {error}"))?;
 
-    let n_ports = problem.ports.len();
-    let excitation: Vec<Complex<f64>> = match req.excitation {
-        Some(raw) => {
-            if raw.len() != n_ports {
-                return Err(format!(
-                    "excitation has {} entries, but geometry declares {n_ports} port(s)",
-                    raw.len()
-                ));
-            }
-            let phasors: Vec<Complex<f64>> = raw
-                .into_iter()
-                .map(|[re, im]| Complex::new(re, im))
-                .collect();
-            // The CLI validates the same two things (`check_excitation`);
-            // a non-finite phasor is a request error, not an `ok` payload.
-            for (index, phasor) in phasors.iter().enumerate() {
-                if !phasor.re.is_finite() || !phasor.im.is_finite() {
-                    return Err(format!(
-                        "excitation entry {} is not finite: each component must be a finite \
-                         number of amperes",
-                        index + 1
-                    ));
-                }
-            }
-            phasors
-        }
-        None => unit_excitation(n_ports),
-    };
-
     let subckt_name = req
         .subckt_name
         .as_deref()
-        .map(|s| subckt_name_from_path(Path::new(&format!("{s}.inp"))))
+        .map(sanitize_subckt_name)
         .unwrap_or_else(|| FALLBACK_SUBCKT_NAME.to_owned());
 
     let raw_filaments = system.filaments();
@@ -651,5 +661,89 @@ Evia2 Nt2 Nl2 w=0.2 h=0.2
             l_slotted_nh > l_solid_nh * 1.4,
             "expected slot detour inductance jump: solid={l_solid_nh:.2} nH, slotted={l_slotted_nh:.2} nH"
         );
+    }
+
+    #[test]
+    fn both_deck_and_malformed_problem_report_exclusivity() {
+        let deck = include_str!("../../fasterhenry-cli/tests/data/twobar.inp");
+        let request = serde_json::json!({ "deck": deck, "problem": { "typo": 1 } });
+        let response: serde_json::Value =
+            serde_json::from_str(&solve_json_str(&request.to_string())).unwrap();
+        assert_eq!(response["status"], "error");
+        assert_eq!(
+            response["error"],
+            "provide either `deck` or `problem`, not both"
+        );
+    }
+
+    #[test]
+    fn explicit_subckt_name_is_sanitized_without_path_semantics() {
+        let deck = include_str!("../../fasterhenry-cli/tests/data/twobar.inp");
+        for (input, expected) in [("a/b", "a_b"), ("", FALLBACK_SUBCKT_NAME), ("ok_1", "ok_1")] {
+            let resp = solve_request(SolveRequest {
+                deck: Some(deck.to_owned()),
+                frequencies_hz: Some(vec![1e6]),
+                subckt_name: Some(input.to_owned()),
+                ..SolveRequest::default()
+            });
+            let SolveResponse::Ok(payload) = resp else {
+                panic!("expected Ok for {input:?}, got {resp:?}");
+            };
+            assert!(
+                payload.by_frequency[0]
+                    .spice_subckt
+                    .contains(&format!(".subckt {expected} ")),
+                "subckt_name {input:?}: {}",
+                payload.by_frequency[0]
+                    .spice_subckt
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+            );
+        }
+    }
+
+    #[test]
+    fn max_filaments_cannot_be_raised_past_the_hard_ceiling() {
+        // A 300x300 plane is 90 000 bars: the request asks for a 1 000 000
+        // filament budget, but the hard ceiling (50 000) still refuses it
+        // before the plane mesh is assembled.
+        let plane = "\
+.units mm
+.default sigma=5.8e7
+Ggp x1=0 y1=0 z1=0 x2=10 y2=0 z2=0 x3=10 y3=10 z3=0
++ seg1=300 seg2=300 thick=0.1
+.external gp p2
+"
+        .replace(".external gp p2\n", "");
+        let deck = format!("{plane}Na x=0 y=0 z=1\nNb x=1 y=0 z=1\nEvia Na Nb w=0.1 h=0.1\n.external Na Nb\n.freq fmin=1e6 fmax=1e6 ndec=1\n.end\n");
+        let resp = solve_request(SolveRequest {
+            deck: Some(deck),
+            max_filaments: Some(1_000_000),
+            ..SolveRequest::default()
+        });
+        let SolveResponse::Error { error } = resp else {
+            panic!("expected Error, got {resp:?}");
+        };
+        assert!(
+            error.contains(&format!("cap of {HARD_MAX_FILAMENTS}")),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn bad_excitation_length_is_refused_with_cli_wording() {
+        let deck = include_str!("../../fasterhenry-cli/tests/data/twobar.inp");
+        let resp = solve_request(SolveRequest {
+            deck: Some(deck.to_owned()),
+            frequencies_hz: Some(vec![1e6]),
+            excitation: Some(vec![[1.0, 0.0]]),
+            ..SolveRequest::default()
+        });
+        let SolveResponse::Error { error } = resp else {
+            panic!("expected Error, got {resp:?}");
+        };
+        assert!(error.contains("but the problem has 2 ports"), "{error}");
+        assert!(!error.contains("--excitation"), "{error}");
     }
 }
