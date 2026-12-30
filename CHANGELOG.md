@@ -18,6 +18,8 @@ enforces this over every published document.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-30
+
 ### Added
 
 - `al` (aluminum) and `w` (tungsten) conductivity materials (issue #477).
@@ -1266,7 +1268,8 @@ First release to crates.io.
 - `fasterhenry-cli` now takes the library from `[workspace.dependencies]` with
   both a `path` and a `version`, so the CLI crate is publishable.
 
-[Unreleased]: https://github.com/2AMLogic/fasterhenry/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/acabtech/fasterhenry/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/acabtech/fasterhenry/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/2AMLogic/fasterhenry/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/2AMLogic/fasterhenry/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/2AMLogic/fasterhenry/releases/tag/v0.1.1
