@@ -62,11 +62,18 @@ def main():
     # succeeds. Restore the release inputs on error so the command can be retried.
     lockfile = Path("Cargo.lock")
     originals[lockfile] = lockfile.read_bytes()
+    bundle = Path("THIRD_PARTY_LICENSES.md")
+    bundle_script = Path("tools/third-party-licenses.sh")
+    refresh_bundle = bundle.exists() and bundle_script.exists()
+    if refresh_bundle:
+        originals[bundle] = bundle.read_bytes()
     try:
         for path, content in edits.items():
             if content != originals[path]:
                 path.write_bytes(content)
         subprocess.run(["cargo", "update", "--workspace"], check=True)
+        if refresh_bundle:
+            subprocess.run([str(bundle_script.resolve())], check=True)
     except (OSError, subprocess.CalledProcessError, KeyboardInterrupt):
         for path, original in originals.items():
             if not path.exists() or path.read_bytes() != original:
