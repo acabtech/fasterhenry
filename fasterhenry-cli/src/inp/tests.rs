@@ -5772,3 +5772,64 @@ fn plane_thickness_must_be_positive_and_extent_z_allows_ulps() {
     // A 1-ulp z difference on extent-form z1/z2 is still flat.
     parse(".units m\n.default sigma=5.8e4\nGp 0 0 0 0.01 0.006 1e-18 0.000035 sigma=5.8e4 nx=5 ny=3\n.freq fmin=1 fmax=1 ndec=1\nn1 x=0 y=0 z=0\nn2 x=0 y=0 z=0.001\ne1 n1 n2 w=0.001 h=0.001\n.external n1 n2\n.end\n").unwrap();
 }
+
+#[test]
+fn contact_touching_only_boundary_warns_and_is_dropped() {
+    // Plane spans 0..10 mm in x, 0..6 mm in y. .contact starts at x=10 (edge).
+    let (_, warnings) = parse_reporting(
+        ".units mm\n.default sigma=5.8e4\nGp 0 0 0 10 6 0 0.035 nx=5 ny=3\n\
+         n1 x=1 y=1 z=0.5\nn2 x=1 y=1 z=0\ne1 n1 n2 w=0.1 h=0.01\n.external n1 n2\n\
+         .contact Gp 10 1 12 3\n.freq fmin=1 fmax=1 ndec=1\n.end\n",
+    )
+    .unwrap();
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.line == 8 && w.message.contains("only touches the boundary")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn explicit_label_cannot_collide_with_default_port_label() {
+    let err = parse(
+        ".units mm\n.default sigma=5.8e4 z=0\nn1 x=0 y=0\nn2 x=1 y=0\nn3 x=2 y=0\nn4 x=3 y=0\n\
+         e1 n1 n2 w=0.1 h=0.01\ne2 n3 n4 w=0.1 h=0.01\n\
+         .external N1 N2\n.external N3 N4 n1/n2\n.freq fmin=1 fmax=1 ndec=1\n.end\n",
+    )
+    .unwrap_err();
+    assert!(
+        err.message.contains("duplicate .external label 'n1/n2'"),
+        "{err}"
+    );
+}
+
+#[test]
+fn extreme_span_sweep_does_not_overflow_intermediate_pow10() {
+    // fmin=1e-300, fmax=1e300, ndec=2: exponent 308.5 overflows pow10 alone,
+    // while the product 1e-300 * 10^308.5 = 3.16e8 is finite.
+    let sweep = decade_sweep(1e-300, 1e300, 2.0).unwrap();
+    assert_eq!(
+        sweep.len(),
+        1201,
+        "last={}",
+        sweep.last().copied().unwrap_or(0.0)
+    );
+    assert!(sweep.windows(2).all(|w| w[1] >= w[0] && w[1].is_finite()));
+    assert!((sweep.last().unwrap().log10() - 300.0).abs() < 1e-6);
+
+    // Compat path must reach fmax rather than stopping early at an inf point.
+    let deck = ".units mm\n.default sigma=5.8e4 z=0\nn1 x=0 y=0\nn2 x=1 y=0\n\
+               e1 n1 n2 w=0.1 h=0.01\n.external n1 n2\n\
+               .freq fmin=1e-300 fmax=1e300 ndec=2\n.end\n";
+    let parsed = parse_with_options(deck, COMPAT).unwrap();
+    assert_eq!(parsed.frequencies.len(), 1201);
+    assert!((parsed.frequencies.last().unwrap().log10() - 300.0).abs() < 1e-6);
+}
+
+#[test]
+fn extent_form_unknown_clause_token_names_plane_fields() {
+    let err = parse(".units mm\n.default sigma=5.8e4\nGp 0 0 0 10 10 0 0.05 nx=8 ny=4 Np1\n.end\n")
+        .unwrap_err();
+    assert!(err.message.contains("extent-form G line"), "{err}");
+}

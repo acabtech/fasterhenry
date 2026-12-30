@@ -743,10 +743,11 @@ fn plane_rect_overlap(lo: [f64; 2], hi: [f64; 2], plane: &GroundPlane) -> (bool,
     let tolerance = 1e-9 * ((plane.hi[0] - plane.lo[0]) + (plane.hi[1] - plane.lo[1])).max(1e-30);
     let misses = (0..2)
         .any(|axis| hi[axis] < plane.lo[axis] - tolerance || lo[axis] > plane.hi[axis] + tolerance);
-    let touches = (0..2).any(|axis| {
-        hi[axis].min(plane.hi[axis]) - lo[axis].max(plane.lo[axis])
-            <= fasterhenry::plane::contact_slack(plane.lo[axis], plane.hi[axis])
-    });
+    let touches = !misses
+        && (0..2).any(|axis| {
+            hi[axis].min(plane.hi[axis]) - lo[axis].max(plane.lo[axis])
+                <= fasterhenry::plane::contact_slack(plane.lo[axis], plane.hi[axis])
+        });
     (misses, touches)
 }
 
@@ -1452,9 +1453,10 @@ struct DeckBuilder {
     named_couples: bool,
     /// Ports from `.external`, in deck order.
     ports: Vec<Port>,
-    /// Explicit `.external N1 N2 <label>` labels and the line that first
-    /// used each, so duplicate labels are refused.
-    explicit_port_labels: Vec<(String, usize)>,
+    /// All `.external` port labels (explicit, or the default `n+/n-` when
+    /// none was given) and the line that first used each, so duplicates are
+    /// refused.
+    port_labels: Vec<(String, usize)>,
     /// The `.freq` sweep in hertz.
     frequencies: Vec<f64>,
     /// Whether a `.freq` line has been read: under
@@ -1647,27 +1649,29 @@ impl DeckBuilder {
         // An explicit label is kept as written; the default one is built from
         // the node names, which are case-insensitive and so lowercased.
         let name = tokens.get(3).map(|name| name.to_string());
-        if let Some(label) = &name {
-            // Labels are port identifiers in SPICE/JSON outputs; two
-            // different ports sharing a label makes those ambiguous.
-            if let Some((_, first_line)) = self
-                .explicit_port_labels
-                .iter()
-                .find(|(used, _)| used.eq_ignore_ascii_case(label))
-            {
-                return Err(err(
-                    number,
-                    format!(
-                        "duplicate .external label '{label}' (already used on line {first_line})"
-                    ),
-                ));
-            }
-            self.explicit_port_labels.push((label.clone(), number));
+        let label = name
+            .clone()
+            .unwrap_or_else(|| format!("{}/{}", node_key(tokens[1]), node_key(tokens[2])));
+        // Labels are port identifiers in JSON outputs (both explicit and
+        // auto-generated from node names); two ports sharing one label are
+        // ambiguous to consumers mapping labels to Z-matrix rows.
+        if let Some((_, first_line)) = self
+            .port_labels
+            .iter()
+            .find(|(used, _)| used.eq_ignore_ascii_case(&label))
+        {
+            return Err(err(
+                number,
+                format!(
+                    "duplicate .external label '{label}' (already used on line {first_line}; give this port a distinct explicit label)"
+                ),
+            ));
         }
+        self.port_labels.push((label.clone(), number));
         self.ports.push(Port {
             positive: NodeId(positive),
             negative: NodeId(negative),
-            name: name.or_else(|| Some(format!("{}/{}", node_key(tokens[1]), node_key(tokens[2])))),
+            name: Some(label),
         });
         Ok(())
     }
@@ -1977,6 +1981,20 @@ impl DeckBuilder {
             ));
         }
         let plane = plane_named(&mut self.planes, name, ".contact", number)?;
+        // Boundary-only overlap: the inline `contact rect` clause warns and
+        // drops it (the library otherwise rejects it with a misleading
+        // "outside plane footprint" error). A wholly off-plane `.contact`
+        // stays an error as before.
+        if plane_rect_overlap(lo, hi, &plane.plane).1 {
+            self.warnings.push(ParseWarning {
+                line: number,
+                message: format!(
+                    "'.contact' {} only touches the boundary of ground plane '{}' (x {} to {}, y {} to {} metres) without a meaningful overlap, so it refines nothing and is ignored; check its coordinates and the deck's .units",
+                    rect_shape(lo, hi), plane.name, plane.plane.lo[0], plane.plane.hi[0], plane.plane.lo[1], plane.plane.hi[1]
+                ),
+            });
+            return Ok(());
+        }
         plane
             .plane
             .contacts
@@ -2275,7 +2293,18 @@ impl DeckBuilder {
         let fields: Vec<&str> = joined[8..].iter().map(String::as_str).collect();
         one_conductivity(&fields, number)?;
         for token in &fields {
-            let (key, raw_value) = parse_field(token, number)?;
+            let (key, raw_value) = parse_field(token, number).map_err(|e| {
+                if e.message.starts_with("expected <field>=<value>") {
+                    err(
+                        number,
+                        format!(
+                            "expected nx=…, ny=…, nhinc=…, sigma=… or rho=… on an extent-form G line, got '{token}' (in-plane N…/hole/contact clauses belong on the corner-point form)"
+                        ),
+                    )
+                } else {
+                    e
+                }
+            })?;
             let value = parse_value(&key, &raw_value, factor, number)?;
             match key.as_str() {
                 "nx" => nx = value as usize,
@@ -2312,7 +2341,7 @@ impl DeckBuilder {
         }
         // Same z tolerance as the corner-point form: a 1-ulp difference
         // from arithmetic upstream is still a flat top surface.
-        let z_tolerance = 1e-9 * ((x2 - x1).abs() + (y2 - y1).abs()).max(z1.abs().max(z2.abs()));
+        let z_tolerance = 1e-9 * ((x2 - x1).abs() + (y2 - y1).abs());
         if (z1 - z2).abs() > z_tolerance {
             return Err(err(
                 number,
@@ -2990,10 +3019,22 @@ pub fn decade_sweep(fmin: f64, fmax: f64, ndec: f64) -> Result<Vec<f64>, String>
 fn sweep_point(fmin: f64, k: usize, ndec: f64) -> f64 {
     let exponent = k as f64 / ndec;
     let whole = exponent.round();
-    if (exponent - whole).abs() <= 1e-9 * whole.abs().max(1.0) {
-        fmin * 10f64.powi(whole as i32)
+    if (exponent - whole).abs() <= 1e-9 * whole.abs().max(1.0)
+        && whole >= i32::MIN as f64
+        && whole <= i32::MAX as f64
+    {
+        let factor = 10f64.powi(whole as i32);
+        if factor.is_finite() && factor > 0.0 {
+            return fmin * factor;
+        }
+    }
+    let factor = 10f64.powf(exponent);
+    if factor.is_finite() && factor > 0.0 {
+        fmin * factor
     } else {
-        fmin * 10f64.powf(exponent)
+        // 10^exponent itself can overflow (or underflow to 0) while the final
+        // product fmin * 10^exponent is finite (e.g. fmin=1e-300, exponent=308.5).
+        10f64.powf(fmin.log10() + exponent)
     }
 }
 
