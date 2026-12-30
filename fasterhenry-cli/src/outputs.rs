@@ -64,6 +64,15 @@ impl Identity {
 /// written; on failure, the message names both conflicting roles and the
 /// paths as given.
 pub fn validate_destinations(input: &Path, outputs: &[Destination<'_>]) -> Result<(), String> {
+    for output in outputs {
+        if output.path == Path::new("-") {
+            return Err(format!(
+                "{} output path '-' is a file name here, not stdout: this CLI has no '-' \
+                 stdin/stdout mode (omit --json to write JSON to stdout)",
+                output.role
+            ));
+        }
+    }
     let input_identity = Identity::of(input);
     let identities: Vec<Identity> = outputs
         .iter()

@@ -89,6 +89,42 @@ fn main() -> anyhow::Result<()> {
     };
     let choice = solver.into();
     let (problem, conductivity) = problem.resolved().map_err(|m| anyhow::anyhow!("{m}"))?;
+    // Validate `--spice-freq` against the planned sweep before any solve or
+    // output write: a bad frequency must not leave half-written `--json` or
+    // `Zc.mat` files from a run that then fails.
+    let planned_frequencies: Vec<f64> = override_frequencies
+        .clone()
+        .unwrap_or_else(|| problem.frequencies_hz.clone());
+    let spice_index = match spice_freq {
+        Some(hz) => {
+            let mut listed = planned_frequencies
+                .iter()
+                .take(64)
+                .map(|f| format!("{f:e}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            if planned_frequencies.len() > 64 {
+                listed.push_str(", …");
+            }
+            let position = planned_frequencies
+                .iter()
+                .position(|&f| f == hz)
+                // Also accept a frequency typed with slightly rounded last
+                // digits (sweep points are 10^(k/ndec) irrationals).
+                .or_else(|| {
+                    planned_frequencies
+                        .iter()
+                        .position(|&f| (f - hz).abs() <= 1e-12 * f.abs().max(hz.abs()).max(1e-30))
+                });
+            match position {
+                Some(index) => Some(index),
+                None => anyhow::bail!(
+                    "--spice-freq {hz:e} Hz is not one of the sweep's frequencies ({listed})"
+                ),
+            }
+        }
+        None => None,
+    };
     // Say so when the run leaves the default dense path: the two
     // paths differ in their approximations, so which one produced
     // the JSON on stdout is worth a line on stderr.
@@ -168,7 +204,8 @@ fn main() -> anyhow::Result<()> {
     };
 
     match json {
-        Some(path) => std::fs::write(&path, serialized)?,
+        Some(path) => std::fs::write(&path, serialized)
+            .map_err(|e| anyhow::anyhow!("cannot write --json output {}: {e}", path.display()))?,
         // A closed downstream pipe (`fasterhenry d.inp | head`) must die
         // quietly, not panic with a backtrace and exit 101: EPIPE is the
         // consumer's signal, not an error of ours.
@@ -191,7 +228,8 @@ fn main() -> anyhow::Result<()> {
         }
     }
     if let Some(path) = &zc_mat {
-        let file = std::fs::File::create(path)?;
+        let file = std::fs::File::create(path)
+            .map_err(|e| anyhow::anyhow!("cannot write --zc-mat output {}: {e}", path.display()))?;
         let mut writer = std::io::BufWriter::new(file);
         fasterhenry_cli::mat::write_zc_mat(&mut writer, &result)
             .map_err(|error| anyhow::anyhow!("cannot write {}: {error}", path.display()))?;
@@ -201,38 +239,19 @@ fn main() -> anyhow::Result<()> {
             .map_err(|error| anyhow::anyhow!("cannot write {}: {error}", path.display()))?;
     }
     if let Some(path) = &spice {
-        let index = match spice_freq {
-            Some(hz) => result
-                .frequencies_hz
-                .iter()
-                .position(|&f| f == hz)
-                // Also accept a frequency typed with slightly rounded last
-                // digits (sweep points are 10^(k/ndec) irrationals).
-                .or_else(|| {
-                    result
-                        .frequencies_hz
-                        .iter()
-                        .position(|&f| (f - hz).abs() <= 1e-12 * f.abs().max(hz.abs()).max(1e-30))
-                })
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "--spice-freq {hz:e} Hz is not one of the sweep's frequencies ({})",
-                        result
-                            .frequencies_hz
-                            .iter()
-                            .map(|f| format!("{f:e}"))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
-                })?,
-            None => result.frequencies_hz.len() - 1,
-        };
+        let index = spice_index.unwrap_or(result.frequencies_hz.len() - 1);
         let name = subckt_name_from_path(&input);
-        std::fs::write(path, write_spice_subckt(&result, index, &name))?;
+        std::fs::write(path, write_spice_subckt(&result, index, &name))
+            .map_err(|e| anyhow::anyhow!("cannot write --spice output {}: {e}", path.display()))?;
     }
     if let Some((path, built)) = &broadband {
         let name = subckt_name_from_path(&input);
-        std::fs::write(path, write_broadband_subckt(built, &name))?;
+        std::fs::write(path, write_broadband_subckt(built, &name)).map_err(|e| {
+            anyhow::anyhow!(
+                "cannot write --spice-broadband output {}: {e}",
+                path.display()
+            )
+        })?;
     }
     Ok(())
 }

@@ -43,6 +43,7 @@ writes ./Zc.mat by default, for scripts that call FastHenry today. Run \
     name = "fasterhenry",
     version,
     long_version = version(),
+    propagate_version = true,
     about = ABOUT,
     after_help = SUBCOMMAND_AFTER_HELP,
     arg_required_else_help = true
@@ -83,12 +84,14 @@ pub struct RunArgs {
     pub input: PathBuf,
     /// Override the deck's sweep: min Hz, max Hz, points per decade
     /// (decade-sampled, log-spaced; NDEC may be fractional but must be > 0;
-    /// FMIN == FMAX runs one frequency).
+    /// FMIN == FMAX runs one frequency). A .inp deck must still declare
+    /// its own .freq line; only a JSON problem document may omit
+    /// frequencies_hz.
     #[arg(
         long,
         value_names = ["FMIN_HZ", "FMAX_HZ", "NDEC"],
         num_args = 3,
-        allow_hyphen_values = false
+        allow_hyphen_values = true
     )]
     pub freq: Option<Vec<f64>>,
     /// Write the JSON result to this file instead of stdout.
@@ -104,7 +107,7 @@ pub struct RunArgs {
     #[arg(long, value_name = "OUT_CIR")]
     pub spice: Option<PathBuf>,
     /// The frequency for `--spice`, in hertz; default: the last one.
-    #[arg(long, value_name = "HZ")]
+    #[arg(long, value_name = "HZ", requires = "spice")]
     pub spice_freq: Option<f64>,
     /// Write a broadband SPICE subcircuit from the modal reduction, valid
     /// over `--spice-band` within `--spice-tol`. Dense solver only; limits
@@ -121,7 +124,12 @@ pub struct RunArgs {
     pub spice_band: Option<Vec<f64>>,
     /// The largest relative impedance error `--spice-broadband` may make
     /// over its band; 0 keeps every mode. Default: 1e-3.
-    #[arg(long, value_name = "REL", requires = "spice_broadband")]
+    #[arg(
+        long,
+        value_name = "REL",
+        requires = "spice_broadband",
+        allow_hyphen_values = true
+    )]
     pub spice_tol: Option<f64>,
     /// Write the filament currents as CSV (one row per filament per
     /// frequency, streamed) for 1 A into port 1 with the other ports open,

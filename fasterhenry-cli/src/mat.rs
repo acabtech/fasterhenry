@@ -9,7 +9,7 @@
 //!
 //! | field | type | value here |
 //! |---|---|---|
-//! | `mopt` | int32 | `0` — native byte order, IEEE, double precision (the type lives in `mopt`'s tens digit), full numeric matrix |
+//! | `mopt` | int32 | `0` — little-endian byte order, IEEE, double precision (the type lives in `mopt`'s tens digit), full numeric matrix |
 //! | `m`, `n` | int32 ×2 | the matrix shape |
 //! | `imagf` | int32 | `1` for complex matrices (real block, then imaginary block), `0` otherwise |
 //! | `namlen` | int32 | the variable-name length in bytes |
@@ -76,7 +76,7 @@ fn write_matrix<W: Write>(
 ) -> io::Result<()> {
     let name_bytes = name.as_bytes();
     let mut header = Vec::with_capacity(20 + name_bytes.len());
-    header.extend_from_slice(&0i32.to_le_bytes()); // mopt: double, full, native order
+    header.extend_from_slice(&0i32.to_le_bytes()); // mopt: double, full, little-endian
     header.extend_from_slice(&(m as i32).to_le_bytes());
     header.extend_from_slice(&(n as i32).to_le_bytes());
     header.extend_from_slice(&(complex as i32).to_le_bytes()); // imagf

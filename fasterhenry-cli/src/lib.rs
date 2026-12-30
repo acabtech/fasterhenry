@@ -342,7 +342,8 @@ fn prepared(
     let frequencies = frequency_override.unwrap_or_else(|| problem.frequencies_hz.clone());
     if frequencies.is_empty() {
         return Err(
-            "no frequencies: give .freq in the deck, frequencies_hz in the document, or --freq"
+            "no frequencies: give .freq in the deck (overridable with --freq), or \
+             frequencies_hz in the JSON document"
                 .to_string(),
         );
     }

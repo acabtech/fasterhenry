@@ -219,6 +219,11 @@ entry and means DC — the impedance is then exactly real.
 
 The CLI's `--freq FMIN_HZ FMAX_HZ NDEC` replaces this list for one run,
 log-spaced at `NDEC` points per decade, without editing the document.
+For a `.inp` deck, `--freq` overrides the deck's `.freq` line, which the
+deck must still declare; only a JSON document may omit frequencies.
+Neither a bare `-` input nor a `-` output path means stdin/stdout: `-` is
+an ordinary file name, and refused as an output path (omit `--json` to
+write JSON to stdout).
 
 ## `conductivity`
 

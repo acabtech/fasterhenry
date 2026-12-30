@@ -26,7 +26,8 @@ fasterhenry deck.inp            # writes ./Zc.mat, as a FastHenry run does
 fasterhenry run deck.inp        # writes a Zc.mat only when --zc-mat asks
 ```
 
-Both take the same options and produce the same JSON on stdout; they differ
+Both take the same options (including `--version`, which also works as
+`fasterhenry run --version`) and produce the same JSON on stdout; they differ
 only in that default output (see
 [Migrating from FastHenry](#migrating-from-fasthenry)).
 
@@ -42,7 +43,7 @@ Arguments:
 
 Options:
       --freq <FMIN_HZ> <FMAX_HZ> <NDEC>
-          Override the deck's sweep: min Hz, max Hz, points per decade (decade-sampled, log-spaced; NDEC may be fractional but must be > 0; FMIN == FMAX runs one frequency)
+          Override the deck's sweep: min Hz, max Hz, points per decade (decade-sampled, log-spaced; NDEC may be fractional but must be > 0; FMIN == FMAX runs one frequency). A .inp deck must still declare its own .freq line; only a JSON problem document may omit frequencies_hz
 
       --json <OUT_JSON>
           Write the JSON result to this file instead of stdout

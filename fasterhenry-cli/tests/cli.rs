@@ -1516,3 +1516,145 @@ fn failed_currents_run_preserves_existing_csv_and_spice_freq_tolerates_rounding(
         String::from_utf8_lossy(&out2.stderr)
     );
 }
+
+/// `fasterhenry run --version` answers with the version, like the bare form.
+#[test]
+fn run_subcommand_has_version() {
+    let directory = scratch("run-version");
+    let out = fasterhenry(&directory, &["run", "--version"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.starts_with("fasterhenry") && text.contains(env!("CARGO_PKG_VERSION")),
+        "{text}"
+    );
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+/// `--spice-freq` requires `--spice`, and a `--spice-freq` not in the sweep is
+/// refused BEFORE the sweep and before `--json`/`--zc-mat` are written.
+#[test]
+fn spice_freq_validation_happens_before_any_output_is_written() {
+    let directory = scratch("spice-freq-preflight");
+    let deck = fixture("twobar.inp");
+    let deck_str = deck.to_str().unwrap();
+
+    let ignored = fasterhenry(
+        &directory,
+        &["run", deck_str, "--spice-freq", "1e9", "--json", "out.json"],
+    );
+    assert!(
+        !ignored.status.success(),
+        "spice-freq without spice ignored"
+    );
+    assert!(stderr(&ignored).contains("--spice"), "{}", stderr(&ignored));
+    assert!(!directory.join("out.json").exists());
+
+    let bad = fasterhenry(
+        &directory,
+        &[
+            "run",
+            deck_str,
+            "--json",
+            "partial.json",
+            "--zc-mat",
+            "partial.mat",
+            "--spice",
+            "partial.cir",
+            "--spice-freq",
+            "5e8",
+        ],
+    );
+    assert!(!bad.status.success());
+    assert!(
+        stderr(&bad).contains("--spice-freq 5e8") && stderr(&bad).contains("not one of the sweep"),
+        "{}",
+        stderr(&bad)
+    );
+    for name in ["partial.json", "partial.mat", "partial.cir"] {
+        assert!(
+            !directory.join(name).exists(),
+            "{name} must not be written when --spice-freq is invalid"
+        );
+    }
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+/// Output write failures name the flag's path, and `-` is refused as an output.
+#[test]
+fn output_write_errors_name_the_path_and_dash_is_refused() {
+    let directory = scratch("write-errors");
+    let deck = fixture("twobar.inp");
+    let deck_str = deck.to_str().unwrap();
+
+    let bad_json = fasterhenry(
+        &directory,
+        &["run", deck_str, "--json", "/no-such-dir-fh-xyz/x.json"],
+    );
+    assert!(!bad_json.status.success());
+    assert!(
+        stderr(&bad_json).contains("/no-such-dir-fh-xyz/x.json")
+            && stderr(&bad_json).contains("--json"),
+        "{}",
+        stderr(&bad_json)
+    );
+
+    let bad_spice = fasterhenry(
+        &directory,
+        &["run", deck_str, "--spice", "/no-such-dir-fh-xyz/s.cir"],
+    );
+    assert!(!bad_spice.status.success());
+    assert!(
+        stderr(&bad_spice).contains("/no-such-dir-fh-xyz/s.cir"),
+        "{}",
+        stderr(&bad_spice)
+    );
+
+    let dash = fasterhenry(&directory, &["run", deck_str, "--json", "-"]);
+    assert!(!dash.status.success());
+    assert!(
+        !directory.join("-").exists(),
+        "a literal file named '-' was created"
+    );
+    assert!(stderr(&dash).contains("'-'"), "{}", stderr(&dash));
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+/// Negative numeric values after space-separated flags reach value validation
+/// instead of dying as clap's "unexpected argument '-1'".
+#[test]
+fn negative_numeric_values_get_value_errors() {
+    let directory = scratch("negative-values");
+    let deck = fixture("twobar.inp");
+    let deck_str = deck.to_str().unwrap();
+
+    let neg_freq = fasterhenry(&directory, &["run", deck_str, "--freq", "1e6", "1e9", "-1"]);
+    assert!(!neg_freq.status.success());
+    assert!(
+        stderr(&neg_freq).contains("--freq") && !stderr(&neg_freq).contains("unexpected argument"),
+        "{}",
+        stderr(&neg_freq)
+    );
+
+    let neg_tol = fasterhenry(
+        &directory,
+        &[
+            "run",
+            deck_str,
+            "--spice-broadband",
+            "b.cir",
+            "--spice-band",
+            "1e6",
+            "1e9",
+            "--spice-tol",
+            "-0.5",
+        ],
+    );
+    assert!(!neg_tol.status.success());
+    assert!(
+        !stderr(&neg_tol).contains("unexpected argument") && stderr(&neg_tol).contains("--spice"),
+        "{}",
+        stderr(&neg_tol)
+    );
+    std::fs::remove_dir_all(&directory).unwrap();
+}

@@ -2253,7 +2253,11 @@ impl DeckBuilder {
             return Err(err(0, "deck has no .external port"));
         }
         if !self.freq_seen {
-            return Err(err(0, "deck has no .freq sweep"));
+            return Err(err(
+                0,
+                "deck has no .freq sweep (a .inp deck must declare .freq even when --freq \
+                 overrides it; only a JSON document may omit frequencies)",
+            ));
         }
         if self.segment_defs.is_empty() && self.planes.is_empty() {
             return Err(err(
