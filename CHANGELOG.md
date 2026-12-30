@@ -89,6 +89,28 @@ enforces this over every published document.
 
 ### Fixed
 
+- Browser payload range guard: finite-but-huge solve values (for example a
+  `1e150` A excitation) that passed the f64 finiteness checks but overflowed
+  the Workbench payload's `f32` current/geometry arrays — serializing again
+  as `null` under `status: "ok"` — are now rejected with a named f32-range
+  error. Site CI also triggers on `fasterhenry-cli` parser source changes and
+  rebuilds `site/assets/wasm/fasterhenry_wasm.wasm` for this release so the
+  Workbench parser matches the CLI.
+- Remaining self-audit pass fixes: `--excitation` rejects a following flag
+  token as its value (`--excitation --currents`); `--currents` and MAT flush
+  write errors name their flag; a `.contact` rectangle that only touches a
+  plane's boundary warns and is ignored just like the inline `contact rect`
+  clause (while a wholly off-plane `.contact` still errors); auto-generated
+  `n+/n-` port labels now collide-check against explicit and other default
+  labels; extreme-span sweeps (e.g. `fmin=1e-300`, `fmax=1e300`) no longer
+  overflow an intermediate `10^exponent` and silently truncate a compat
+  sweep early; extent-form `G` flat-top tolerance no longer scales with the
+  absolute z height; non-`key=value` tokens on an extent-form `G` line report
+  the plane's own fields instead of node fields; the site Markdown renderer
+  dedents the whole sibling run of an indented list (so equally indented
+  items stay siblings); the Workbench worker answers unknown message types
+  with an error instead of leaving a promise pending; and
+  `tools/gallery_figures.py` accepts whitespace-separated `rect(...)` lists.
 - Site and Workbench: fixed the Markdown renderer hanging (and exhausting
   memory) on a list whose first item is indented under a paragraph, which
   broke the site test suite and site builds; and the Workbench worker now
