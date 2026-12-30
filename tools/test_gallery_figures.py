@@ -291,5 +291,17 @@ class RunDeckJsonTests(unittest.TestCase):
         self.assertEqual(err, "unreadable JSON (FileNotFoundError)")
 
 
+class StandaloneRectTests(unittest.TestCase):
+    def test_directive_rect_tokens_and_bad_tokens_do_not_crash(self):
+        text = """.units mm
+Gp 0 0 0 10 6 0 0.035 nx=5 ny=3
+.hole Gp rect(1, 1, 2, 2)
+.hole Gp not-numbers-here
+.contact Gp 3 3 4 4
+"""
+        parsed = gallery_figures.parse_geometry(text)
+        self.assertEqual(parsed["planes"][0]["holes"], [(1.0, 1.0, 2.0, 2.0)])
+        self.assertEqual(parsed["planes"][0]["contacts"], [(3.0, 3.0, 4.0, 4.0)])
+
 if __name__ == "__main__":
     unittest.main()

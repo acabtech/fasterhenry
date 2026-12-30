@@ -19,6 +19,9 @@ from pathlib import Path
 from spice_testbench import ac_deck, ngspice, port_voltages, subckt
 
 RTOL = 1e-6
+# Absolute floor so near-zero impedances (tiny imaginary parts at low f) do
+# not fail on floating-point rounding when |w| is tiny.
+ATOL = 1e-30
 
 
 def main() -> int:
@@ -54,7 +57,7 @@ def main() -> int:
                 return 1
             want = complex(z[i][j]["re"], z[i][j]["im"])
             for part, g, w in (("re", got[0].real, want.real), ("im", got[0].imag, want.imag)):
-                if abs(g - w) > RTOL * abs(w):
+                if abs(g - w) > RTOL * abs(w) + ATOL:
                     print(f"::error::{name}: V(p{i + 1}) {part} {g!r} != Z_{i + 1}{j + 1} {w!r}")
                     return 1
     print(f"ngspice stamp vs JSON: {n} ports checked ({n * n} entries)")

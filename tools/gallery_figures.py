@@ -176,9 +176,18 @@ def parse_geometry(text):
         elif tok[0] == ".external":
             ports.append((tok[1], tok[2]))
         elif tok[0] in (".hole", ".contact"):
-            v = [float(x) for x in tok[2:6]]
-            planes[tok[1]]["holes" if tok[0] == ".hole" else "contacts"].append(
-                (v[0] * k, v[1] * k, v[2] * k, v[3] * k))
+            # Standalone form is `.hole Gp x1 y1 x2 y2`; tolerate a pasted
+            # `rect(x1, y1, x2, y2)` clause argument list too, and skip
+            # anything non-numeric rather than crashing the figure sketch.
+            m = re.match(r"rect\(([^)]*)\)", " ".join(tok[2:]))
+            try:
+                v = [float(x) for x in (m.group(1).split(",") if m else tok[2:6])]
+                assert len(v) == 4
+            except (ValueError, AssertionError):
+                continue
+            if tok[1] in planes:
+                planes[tok[1]]["holes" if tok[0] == ".hole" else "contacts"].append(
+                    (v[0] * k, v[1] * k, v[2] * k, v[3] * k))
         elif tok[0][0] == "n" and "x" in kv:
             nodes[tok[0]] = (kv["x"] * k, kv.get("y", 0.0) * k, kv.get("z", default.get("z", 0.0)) * k)
         elif tok[0][0] == "e" and len(tok) >= 3:
