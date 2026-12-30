@@ -89,6 +89,47 @@ enforces this over every published document.
 
 ### Fixed
 
+- Site and Workbench: fixed the Markdown renderer hanging (and exhausting
+  memory) on a list whose first item is indented under a paragraph, which
+  broke the site test suite and site builds; and the Workbench worker now
+  clears its cached failed module-load promise so a transient WASM fetch or
+  compile failure can be retried instead of rejecting every later run.
+- Committed Workbench WASM binary and WASM API: rebuilt
+  `site/assets/wasm/fasterhenry_wasm.wasm`, which predated the finite-value
+  solve guards and returned `status: ok` with `null` impedances for an
+  overflowing excitation. Site CI now triggers on `fasterhenry-wasm` changes
+  and runs a behavioral check of the committed WASM binary under Node WASI.
+  In `fasterhenry-wasm`, passing both `deck` and `problem` is now rejected
+  (serde previously let `problem` silently win), excitation length and
+  finiteness are validated before the sweep rather than after solving,
+  caller-supplied `max_filaments` is capped by a 50,000-filament hard ceiling,
+  and `subckt_name` is sanitized the same way as a deck filename.
+- CLI preflight, flags, and output errors: `fasterhenry run --version` works
+  like the bare form; `--spice-freq` now requires `--spice` and is checked
+  against the planned sweep before the solve and before writing `--json`,
+  `--zc-mat`, or SPICE outputs (so a bad `--spice-freq` no longer leaves
+  half-written files); negative numeric arguments such as `--freq 1e6 1e9 -1`
+  reach value validation instead of failing as an unexpected flag; `-` is
+  refused as an output path (it was written as a literal file named `-`);
+  file-write failures name the flag and destination path; unrecognized-line
+  errors preview the line rather than only its first word; and the
+  missing-`.freq` message explains that a `.inp` deck must declare `.freq`
+  even when `--freq` overrides it (only JSON documents may omit frequencies).
+- `.inp` deck parser consistency: `.hole` and `.contact` resolve plane names
+  case-insensitively; two `G` lines may no longer declare the same plane name
+  (previously `.hole` edits silently went to the first plane); two
+  `.external` lines may not reuse the same explicit port label
+  case-insensitively; degenerate `.hole`/`.contact` rectangles (equal corners
+  on an axis) are rejected on the directive's own line; an off-plane `.hole`
+  warns on its own line just like the inline `hole rect` clause; a `thick=`
+  value of zero or less is rejected rather than silently negated via `abs()`;
+  and the extent-form `G` flat-top check uses the same tolerance as the
+  corner-point form so a 1-ulp `z` difference is accepted.
+- Tools: `tools/spice_check.py` adds a small absolute tolerance floor so
+  near-zero impedances do not fail on relative tolerance alone, and
+  `tools/gallery_figures.py` no longer crashes on `rect(...)` token lists or
+  non-numeric coordinates in `.hole`/`.contact` lines.
+
 - Non-finite solve results are a named failure, not silent `null`s: a solve
   whose impedance entries or filament currents/power balance overflow
   (e.g. an excitation near `f64` limits) fails the run with an error naming
