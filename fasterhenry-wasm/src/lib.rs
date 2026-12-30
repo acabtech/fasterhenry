@@ -151,6 +151,19 @@ pub enum SolveResponse {
     },
 }
 
+/// Cast an f64 solve/geometry value to the payload's f32 representation,
+/// rejecting finite-but-huge values that would otherwise become `inf` and
+/// serialize as JSON `null` under `status: "ok"`.
+fn payload_f32(value: f64, what: &str) -> Result<f32, String> {
+    let narrow = value as f32;
+    if !narrow.is_finite() {
+        return Err(format!(
+            "{what} value {value:e} exceeds the browser payload's f32 range (about 3.4e38); reduce the excitation or geometry scale"
+        ));
+    }
+    Ok(narrow)
+}
+
 /// Executes a [`SolveRequest`] completely in memory and returns a JSON-ready
 /// [`SolveResponse`].
 pub fn solve_request(req: SolveRequest) -> SolveResponse {
@@ -295,12 +308,28 @@ fn run_inner(req: SolveRequest) -> Result<SolvePayload, String> {
                 let wd = f_geom.width_dir();
                 let hd = f_geom.height_dir();
                 filament_boxes.push(FilamentBox {
-                    start: [s.x as f32, s.y as f32, s.z as f32],
-                    end: [e.x as f32, e.y as f32, e.z as f32],
-                    width_dir: [wd.x as f32, wd.y as f32, wd.z as f32],
-                    height_dir: [hd.x as f32, hd.y as f32, hd.z as f32],
-                    width: f_geom.width() as f32,
-                    height: f_geom.height() as f32,
+                    start: [
+                        payload_f32(s.x, "filament coordinate")?,
+                        payload_f32(s.y, "filament coordinate")?,
+                        payload_f32(s.z, "filament coordinate")?,
+                    ],
+                    end: [
+                        payload_f32(e.x, "filament coordinate")?,
+                        payload_f32(e.y, "filament coordinate")?,
+                        payload_f32(e.z, "filament coordinate")?,
+                    ],
+                    width_dir: [
+                        payload_f32(wd.x, "width direction")?,
+                        payload_f32(wd.y, "width direction")?,
+                        payload_f32(wd.z, "width direction")?,
+                    ],
+                    height_dir: [
+                        payload_f32(hd.x, "height direction")?,
+                        payload_f32(hd.y, "height direction")?,
+                        payload_f32(hd.z, "height direction")?,
+                    ],
+                    width: payload_f32(f_geom.width(), "filament width")?,
+                    height: payload_f32(f_geom.height(), "filament height")?,
                     segment: f_cur.segment as u32,
                     conductor: f_cur.conductor as u32,
                 });
@@ -322,11 +351,20 @@ fn run_inner(req: SolveRequest) -> Result<SolvePayload, String> {
         let mut i_re = Vec::with_capacity(sol.filaments.len());
         let mut i_im = Vec::with_capacity(sol.filaments.len());
         let mut power_w = Vec::with_capacity(sol.filaments.len());
-        for fc in &sol.filaments {
-            j_abs.push(fc.current_density as f32);
-            i_re.push(fc.current.re as f32);
-            i_im.push(fc.current.im as f32);
-            power_w.push(fc.power_w as f32);
+        for (idx, fc) in sol.filaments.iter().enumerate() {
+            j_abs.push(payload_f32(
+                fc.current_density,
+                &format!("filament {idx} current density"),
+            )?);
+            i_re.push(payload_f32(
+                fc.current.re,
+                &format!("filament {idx} current real part"),
+            )?);
+            i_im.push(payload_f32(
+                fc.current.im,
+                &format!("filament {idx} current imaginary part"),
+            )?);
+            power_w.push(payload_f32(fc.power_w, &format!("filament {idx} power"))?);
         }
 
         cli_currents_blocks.push(currents_frequency_summary(&sol));
@@ -745,5 +783,17 @@ Ggp x1=0 y1=0 z1=0 x2=10 y2=0 z2=0 x3=10 y3=10 z3=0
         };
         assert!(error.contains("but the problem has 2 ports"), "{error}");
         assert!(!error.contains("--excitation"), "{error}");
+    }
+
+    #[test]
+    fn finite_but_huge_excitation_is_an_error_not_null_f32_arrays() {
+        let request = serde_json::json!({
+            "deck": "* tiny bar\n.units um\n.default sigma=5.8e1 nwinc=2 nhinc=2\nn1 x=0 y=0 z=0\nn2 x=50 y=0 z=0\ne1 n1 n2 w=0.068 h=0.045\n.external n1 n2 line\n.freq fmin=1e8 fmax=1e8 ndec=1\n.end\n",
+            "excitation": [[1e150, 0.0]],
+        })
+        .to_string();
+        let value: serde_json::Value = serde_json::from_str(&solve_json_str(&request)).unwrap();
+        assert_eq!(value["status"], "error", "{value}");
+        assert!(value["error"].as_str().unwrap().contains("f32"), "{value}");
     }
 }

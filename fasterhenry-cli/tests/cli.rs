@@ -1658,3 +1658,45 @@ fn negative_numeric_values_get_value_errors() {
     );
     std::fs::remove_dir_all(&directory).unwrap();
 }
+
+/// `--excitation` (which allows leading `-` for negative phasors) refuses to
+/// swallow a following `--flag` as its value, and CSV write errors name the flag.
+#[test]
+fn excitation_does_not_swallow_flags_and_currents_error_names_flag() {
+    let directory = scratch("excitation-guards");
+    let deck = fixture("twobar.inp");
+    let deck_str = deck.to_str().unwrap();
+
+    let swallowed = fasterhenry(
+        &directory,
+        &["run", deck_str, "--excitation", "--currents", "out.csv"],
+    );
+    assert!(!swallowed.status.success());
+    let only_flag = fasterhenry(&directory, &["run", deck_str, "--excitation", "--currents"]);
+    assert!(!only_flag.status.success());
+    assert!(
+        stderr(&only_flag).contains("--excitation"),
+        "{}",
+        stderr(&only_flag)
+    );
+
+    // Negative phasors still work; with enough entries a CSV write error names --currents.
+    let bad_out = fasterhenry(
+        &directory,
+        &[
+            "run",
+            deck_str,
+            "--excitation=-1,1",
+            "--currents",
+            "/no-such-dir-fh-xyz/c.csv",
+        ],
+    );
+    assert!(!bad_out.status.success());
+    assert!(
+        stderr(&bad_out).contains("--currents")
+            && stderr(&bad_out).contains("/no-such-dir-fh-xyz/c.csv"),
+        "{}",
+        stderr(&bad_out)
+    );
+    std::fs::remove_dir_all(&directory).unwrap();
+}

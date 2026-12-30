@@ -9,6 +9,7 @@ on:
       - "scripts/deploy-site.sh"
       - "scripts/check-wasm.mjs"
       - "fasterhenry-wasm/**"
+      - "fasterhenry-cli/src/**"
       - ".github/workflows/site.yml"
   push:
     branches: [main]
@@ -19,6 +20,7 @@ on:
       - "scripts/deploy-site.sh"
       - "scripts/check-wasm.mjs"
       - "fasterhenry-wasm/**"
+      - "fasterhenry-cli/src/**"
       - ".github/workflows/site.yml"
   workflow_dispatch:
   schedule:

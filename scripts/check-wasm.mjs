@@ -35,6 +35,7 @@ async function runWasm(requestObject) {
     const wasm = await WebAssembly.compile(wasmBytes);
     const wasi = new WASI({
       version: "preview1",
+      returnOnExit: true,
       stdin: openSync(inPath, "r"),
       stdout: openSync(outPath, "w"),
       stderr: openSync(errPath, "w"),
@@ -57,9 +58,11 @@ if (ok.status !== "ok" || !Array.isArray(entry) || !Number.isFinite(entry[0]) ||
   process.exit(1);
 }
 
-const overflow = await runWasm({ deck: DECK, excitation: [[1e308, 0.0]] });
-if (overflow.status !== "error") {
-  console.error("expected overflowing excitation to return status 'error', got:", overflow.status);
-  process.exit(1);
+for (const amps of [1e308, 1e150]) {
+  const overflow = await runWasm({ deck: DECK, excitation: [[amps]] });
+  if (overflow.status !== "error") {
+    console.error(`expected ${amps} A excitation to return status 'error', got:`, overflow.status);
+    process.exit(1);
+  }
 }
-console.log("wasm behavioral check OK (finite solve ok, 1e308 A excitation rejected)");
+console.log("wasm behavioral check OK (finite solve ok, 1e308 and 1e150 A excitations rejected)");

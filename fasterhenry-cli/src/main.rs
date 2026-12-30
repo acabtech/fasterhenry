@@ -167,8 +167,9 @@ fn main() -> anyhow::Result<()> {
                 &mut buffer,
             )
             .map_err(|m| anyhow::anyhow!("{m}"))?;
-            std::fs::write(path, &buffer)
-                .map_err(|e| anyhow::anyhow!("cannot write {}: {e}", path.display()))?;
+            std::fs::write(path, &buffer).map_err(|e| {
+                anyhow::anyhow!("cannot write --currents output {}: {e}", path.display())
+            })?;
             (result, warnings, Some(block))
         }
         None => {

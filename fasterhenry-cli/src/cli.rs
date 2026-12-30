@@ -144,7 +144,7 @@ pub struct RunArgs {
     /// `-1`, `2.5e-3`), rectangular `re+imj` / `re-imj` (`0+1j`, `1-2j`)
     /// or pure imaginary `imj` (`1j`); `1,-1` is differential and `1,1`
     /// common mode. Default: 1 A into port 1, the other ports open
-    #[arg(long, value_name = "PHASORS", allow_hyphen_values = true)]
+    #[arg(long, value_name = "PHASORS", allow_hyphen_values = true, value_parser = excitation_cli_parser)]
     pub excitation: Option<String>,
     /// Which solve path to use. `auto` keeps the dense path up to
     /// `fasterhenry::DENSE_PATH_MAX_FILAMENTS` filaments and switches to
@@ -291,7 +291,26 @@ pub fn version() -> &'static str {
 /// `2.5e-3`), rectangular `re+imj` / `re-imj` (`0+1j`, `1-2j`) or pure
 /// imaginary `imj` (`1j`, `-2.5e-3j`); whitespace around an entry is
 /// ignored. `nan`, `inf` and anything else are errors naming the entry.
+/// Clap value parser for `--excitation`: keeps `allow_hyphen_values` for
+/// negative phasors (`-1`, `-2j`) without letting `--excitation --currents x`
+/// swallow `--currents` as a value and then fail on the stray `x`.
+fn excitation_cli_parser(raw: &str) -> Result<String, String> {
+    if raw.trim_start().starts_with("--") {
+        return Err(format!(
+            "'{raw}' looks like a following flag rather than a phasor list (pass phasors after --excitation, or use --excitation=<PHASORS>)"
+        ));
+    }
+    Ok(raw.to_string())
+}
+
 pub fn parse_excitation(spec: &str) -> Result<Vec<Complex<f64>>, String> {
+    if spec.trim_start().starts_with("--") {
+        // `allow_hyphen_values` lets negative numbers through, but also lets
+        // `--excitation --currents out.csv` swallow `--currents` as a value.
+        return Err(format!(
+            "got '{spec}', which looks like a following flag rather than a phasor list (pass the phasors after --excitation, or use --excitation=<PHASORS>)"
+        ));
+    }
     spec.split(',')
         .enumerate()
         .map(|(index, entry)| {
