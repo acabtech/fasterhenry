@@ -36,7 +36,13 @@ async function ensureModule(wasmUrl) {
       const bytes = await resp.arrayBuffer();
       compiledModule = await WebAssembly.compile(bytes);
       return compiledModule;
-    })();
+    })().catch((err) => {
+      // A transient fetch/compile failure must not pin the rejected promise:
+      // clear the in-flight state so the next solve retries.
+      compilingPromise = null;
+      compiledModule = null;
+      throw err;
+    });
   }
   return compilingPromise;
 }

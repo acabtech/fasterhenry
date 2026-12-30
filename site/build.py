@@ -204,10 +204,12 @@ def _blocks(lines, src, seen, hook=None):
             # whose every item is indented) must not stall the loop: the item
             # collection below treats a leading indent as "belongs to a parent
             # item" and would break without consuming a single line, hanging
-            # the build forever. Normalise the opening line's indent away; the
-            # per-item continuation loop already handles nested items itself.
+            # the build forever. Normalise the opening line's indent away in
+            # `lines` itself, because the collection loop below re-matches
+            # `lines[i]`; the per-item continuation loop handles nested items.
             if im.group(1):
                 line = line[len(im.group(1)):]
+                lines[i] = line
                 im = _ITEM.match(line)
             ordered = im.group(2)[0].isdigit()
             items = []
@@ -236,8 +238,8 @@ def _blocks(lines, src, seen, hook=None):
                         item.append(cur)
                     i += 1
                 body = _blocks(item, src, seen, hook)
-                if len(body) >= 1 and body[0].startswith("<p>") and len(body) == 1:
-                    body = [body[0][3:-4]]
+                if body and body[0].startswith("<p>") and (len(body) == 1 or body[1].startswith(("<ul>", "<ol>"))):
+                    body = [body[0][3:-4]] + body[1:]
                 items.append("<li>" + "\n".join(body) + "</li>")
                 nxt = _ITEM.match(lines[i + 1]) if i + 1 < n else None
                 if i < n and not lines[i].strip() and nxt and not nxt.group(1) and nxt.group(2)[0].isdigit() == ordered:
