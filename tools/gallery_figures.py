@@ -181,7 +181,7 @@ def parse_geometry(text):
             # anything non-numeric rather than crashing the figure sketch.
             m = re.match(r"rect\(([^)]*)\)", " ".join(tok[2:]))
             try:
-                v = [float(x) for x in (m.group(1).split(",") if m else tok[2:6])]
+                v = [float(x) for x in (re.split(r"[,\s]+", m.group(1).strip()) if m else tok[2:6])]
                 assert len(v) == 4
             except (ValueError, AssertionError):
                 continue

@@ -30,6 +30,8 @@ class Render(unittest.TestCase):
         self.assertIn("<ul>\n<li>b</li>\n</ul>", md("  - b\n"))
         self.assertIn("<ol>\n<li>b</li>\n</ol>", md("x\n\n  1. b\n"))
         self.assertIn("<li>outer", md("- outer\n  - inner\n"))
+        self.assertIn("<li>a</li>\n<li>b</li>\n<li>c</li>", md("  - a\n  - b\n  - c\n"))
+        self.assertIn("<li>a</li>\n<li>b</li>", md("x\n\n  1. a\n  2. b\n"))
 
     def test_table_escaped_pipe_and_code_pipe(self):
         h = md("| a | b |\n|---|--:|\n| `x\\|y` | `|t|` |\n")

@@ -208,8 +208,20 @@ def _blocks(lines, src, seen, hook=None):
             # `lines` itself, because the collection loop below re-matches
             # `lines[i]`; the per-item continuation loop handles nested items.
             if im.group(1):
-                line = line[len(im.group(1)):]
-                lines[i] = line
+                indent = len(im.group(1))
+                # Dedent the whole sibling run to the opening indent, not just
+                # the first line, so equally indented `- a` / `- b` stay sibling
+                # items instead of turning later items into nested children.
+                j = i
+                while j < n:
+                    lj = lines[j]
+                    lead = len(lj) - len(lj.lstrip())
+                    if lj.strip() and lead < indent:
+                        break
+                    if lj.strip():
+                        lines[j] = lj[min(indent, lead):]
+                    j += 1
+                line = lines[i]
                 im = _ITEM.match(line)
             ordered = im.group(2)[0].isdigit()
             items = []

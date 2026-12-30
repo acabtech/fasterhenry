@@ -214,6 +214,13 @@ self.onmessage = async (ev) => {
       self.postMessage({ id, type: "result", response });
       return;
     }
+    if (id !== undefined && id !== null) {
+      self.postMessage({
+        id,
+        type: "error",
+        error: `unsupported worker message type: ${String(msg.type)}`
+      });
+    }
   } catch (err) {
     self.postMessage({
       id,
