@@ -690,16 +690,18 @@ fn plane_named<'a>(
     directive: &str,
     line: usize,
 ) -> Result<&'a mut PlaneSpec, ParseError> {
+    // Plane names are case-insensitive like node names and directives; an
+    // exact spelling (ignoring case) wins over stripping a leading `g`.
     let wanted = name.strip_prefix(['g', 'G']).unwrap_or(name);
-    // Match an exact declared name first: otherwise `.hole gp` on a deck
-    // with both `Gp` and `Ggp` would strip `g` and silently match `Gp`.
     let index = planes
         .iter()
-        .position(|spec| spec.name == name)
+        .position(|spec| spec.name.eq_ignore_ascii_case(name))
         .or_else(|| {
-            planes
-                .iter()
-                .position(|spec| spec.name.get(1..) == Some(wanted))
+            planes.iter().position(|spec| {
+                spec.name
+                    .get(1..)
+                    .is_some_and(|rest| rest.eq_ignore_ascii_case(wanted))
+            })
         })
         .ok_or_else(|| {
             err(
@@ -708,6 +710,69 @@ fn plane_named<'a>(
             )
         })?;
     Ok(&mut planes[index])
+}
+
+/// Checks a `G` statement's name is not already used by an earlier plane
+/// (case-insensitively): `plane_named` binds a `.hole` / `.contact` to one
+/// plane, so two planes sharing a name would silently direct edits onto
+/// whichever was declared first.
+fn check_unique_plane_name(
+    planes: &[PlaneSpec],
+    name: &str,
+    line: usize,
+) -> Result<(), ParseError> {
+    if let Some(first) = planes
+        .iter()
+        .find(|spec| spec.name.eq_ignore_ascii_case(name))
+    {
+        return Err(err(
+            line,
+            format!(
+                "duplicate ground plane name '{name}' (first declared as '{}' on line {})",
+                first.name, first.line
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Whether rectangle `lo`…`hi` is wholly disjoint from `plane`'s footprint
+/// (`misses`) or overlaps it only along its boundary (`touches`), matching
+/// the inline `hole`/`contact` clause checks.
+fn plane_rect_overlap(lo: [f64; 2], hi: [f64; 2], plane: &GroundPlane) -> (bool, bool) {
+    let tolerance = 1e-9 * ((plane.hi[0] - plane.lo[0]) + (plane.hi[1] - plane.lo[1])).max(1e-30);
+    let misses = (0..2)
+        .any(|axis| hi[axis] < plane.lo[axis] - tolerance || lo[axis] > plane.hi[axis] + tolerance);
+    let touches = (0..2).any(|axis| {
+        hi[axis].min(plane.hi[axis]) - lo[axis].max(plane.lo[axis])
+            <= fasterhenry::plane::contact_slack(plane.lo[axis], plane.hi[axis])
+    });
+    (misses, touches)
+}
+
+fn rect_shape(lo: [f64; 2], hi: [f64; 2]) -> String {
+    format!(
+        "spanning ({}, {}) to ({}, {}) metres",
+        lo[0], lo[1], hi[0], hi[1]
+    )
+}
+
+fn outside_plane_warning(
+    line: usize,
+    what: &str,
+    lo: [f64; 2],
+    hi: [f64; 2],
+    plane: &GroundPlane,
+    name: &str,
+    effect: &str,
+) -> ParseWarning {
+    ParseWarning {
+        line,
+        message: format!(
+            "{what} {} lies wholly outside ground plane '{name}' (x {} to {}, y {} to {} metres), so it {effect}; check its coordinates and the deck's .units",
+            rect_shape(lo, hi), plane.lo[0], plane.hi[0], plane.lo[1], plane.hi[1]
+        ),
+    }
 }
 
 /// A parse error: what went wrong, and on which line (`0` = deck-level).
@@ -1387,6 +1452,9 @@ struct DeckBuilder {
     named_couples: bool,
     /// Ports from `.external`, in deck order.
     ports: Vec<Port>,
+    /// Explicit `.external N1 N2 <label>` labels and the line that first
+    /// used each, so duplicate labels are refused.
+    explicit_port_labels: Vec<(String, usize)>,
     /// The `.freq` sweep in hertz.
     frequencies: Vec<f64>,
     /// Whether a `.freq` line has been read: under
@@ -1475,10 +1543,19 @@ impl DeckBuilder {
             Some('n') => self.apply_node(tokens, factor, number),
             Some('e') => self.apply_segment(tokens, factor, number),
             Some('g') => self.apply_ground_plane(tokens, token_lines, factor, number),
-            _ => Err(err(
-                number,
-                format!("unrecognized line '{head}' (expected N…, E…, or a .directive)"),
-            )),
+            _ => {
+                // Show the start of the whole line, not just its first token:
+                // `'unrecognized line \'This\''` hides the mistake on a prose line.
+                let full = tokens.join(" ");
+                let mut preview: String = full.chars().take(60).collect();
+                if preview.chars().count() < full.chars().count() {
+                    preview.push('…');
+                }
+                Err(err(
+                    number,
+                    format!("unrecognized line '{preview}' (expected N…, E…, or a .directive)"),
+                ))
+            }
         }
     }
 
@@ -1570,6 +1647,23 @@ impl DeckBuilder {
         // An explicit label is kept as written; the default one is built from
         // the node names, which are case-insensitive and so lowercased.
         let name = tokens.get(3).map(|name| name.to_string());
+        if let Some(label) = &name {
+            // Labels are port identifiers in SPICE/JSON outputs; two
+            // different ports sharing a label makes those ambiguous.
+            if let Some((_, first_line)) = self
+                .explicit_port_labels
+                .iter()
+                .find(|(used, _)| used.eq_ignore_ascii_case(label))
+            {
+                return Err(err(
+                    number,
+                    format!(
+                        "duplicate .external label '{label}' (already used on line {first_line})"
+                    ),
+                ));
+            }
+            self.explicit_port_labels.push((label.clone(), number));
+        }
         self.ports.push(Port {
             positive: NodeId(positive),
             negative: NodeId(negative),
@@ -1804,11 +1898,27 @@ impl DeckBuilder {
         for (slot, token) in bounds.iter_mut().zip(&tokens[2..]) {
             *slot = parse_number(token, number)? * factor;
         }
+        let lo = [bounds[0].min(bounds[2]), bounds[1].min(bounds[3])];
+        let hi = [bounds[0].max(bounds[2]), bounds[1].max(bounds[3])];
+        if !(hi[0] > lo[0] && hi[1] > lo[1]) {
+            return Err(err(
+                number,
+                "'.hole' is degenerate: its two corners share an x or a y",
+            ));
+        }
         let plane = plane_named(&mut self.planes, name, ".hole", number)?;
-        plane.plane.holes.push(Hole::Rect {
-            lo: [bounds[0].min(bounds[2]), bounds[1].min(bounds[3])],
-            hi: [bounds[0].max(bounds[2]), bounds[1].max(bounds[3])],
-        });
+        if plane_rect_overlap(lo, hi, &plane.plane).0 {
+            self.warnings.push(outside_plane_warning(
+                number,
+                "'.hole'",
+                lo,
+                hi,
+                &plane.plane,
+                &plane.name,
+                "removes nothing",
+            ));
+        }
+        plane.plane.holes.push(Hole::Rect { lo, hi });
         Ok(())
     }
 
@@ -1858,13 +1968,19 @@ impl DeckBuilder {
                 }
             }
         }
+        let lo = [bounds[0].min(bounds[2]), bounds[1].min(bounds[3])];
+        let hi = [bounds[0].max(bounds[2]), bounds[1].max(bounds[3])];
+        if !(hi[0] > lo[0] && hi[1] > lo[1]) {
+            return Err(err(
+                number,
+                "'.contact' is degenerate: its two corners share an x or a y",
+            ));
+        }
         let plane = plane_named(&mut self.planes, name, ".contact", number)?;
-        plane.plane.contacts.push(ContactRegion::new(
-            [bounds[0].min(bounds[2]), bounds[1].min(bounds[3])],
-            [bounds[0].max(bounds[2]), bounds[1].max(bounds[3])],
-            cells,
-            ratio,
-        ));
+        plane
+            .plane
+            .contacts
+            .push(ContactRegion::new(lo, hi, cells, ratio));
         // A `.contact` directive grades the mesh just like an inline
         // `contact` clause, so `--fasthenry-compat` landing must treat the
         // plane as nonuniform too.
@@ -2109,6 +2225,7 @@ impl DeckBuilder {
             self.compat,
             number,
         )?;
+        check_unique_plane_name(&self.planes, &spec.name, number)?;
         self.warnings.extend(warnings);
         let index = self.planes.len();
         for (name, position, equipotential) in plane_nodes_here {
@@ -2193,7 +2310,10 @@ impl DeckBuilder {
                 ),
             ));
         }
-        if z1 != z2 {
+        // Same z tolerance as the corner-point form: a 1-ulp difference
+        // from arithmetic upstream is still a flat top surface.
+        let z_tolerance = 1e-9 * ((x2 - x1).abs() + (y2 - y1).abs()).max(z1.abs().max(z2.abs()));
+        if (z1 - z2).abs() > z_tolerance {
             return Err(err(
                 number,
                 format!(
@@ -2202,6 +2322,7 @@ impl DeckBuilder {
                 ),
             ));
         }
+        check_unique_plane_name(&self.planes, head, number)?;
         self.planes.push(PlaneSpec {
             name: head.to_string(),
             plane: GroundPlane {

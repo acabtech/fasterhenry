@@ -874,7 +874,16 @@ impl<'a> PlaneStatement<'a> {
             return Ok(());
         }
         match key {
-            "thick" => self.thickness = Some(parse_number(raw, line)?.abs() * unit),
+            "thick" => {
+                let value = parse_number(raw, line)?;
+                if value <= 0.0 {
+                    return Err(err(
+                        line,
+                        format!("ground plane '{head}' needs thick > 0 (got thick={raw})"),
+                    ));
+                }
+                self.thickness = Some(value * unit);
+            }
             "seg1" | "seg2" => {
                 // `contact initial_grid` sets this very pair, so a statement
                 // carrying both says the same thing twice — and, if the two

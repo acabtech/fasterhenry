@@ -56,7 +56,12 @@ fn default_mode_rejects_prose_first_line() {
     let error = parse(&format!("A two-node test trace\n{COMPAT_BODY}"))
         .expect_err("prose on line 1 is not a directive by default");
     assert_eq!(error.line, 1);
-    assert!(error.message.contains("unrecognized line 'A'"), "{error}");
+    assert!(
+        error
+            .message
+            .contains("unrecognized line 'A two-node test trace'"),
+        "{error}"
+    );
     // `parse` is exactly the default options.
     assert_eq!(
         parse(COMPAT_BODY).unwrap(),
@@ -5693,4 +5698,77 @@ fn duplicate_freq_errors_in_native_and_warns_last_wins_in_compat() {
             .any(|w| w.message.contains("duplicate .freq")),
         "{warnings:?}"
     );
+}
+
+#[test]
+fn plane_directives_and_names_are_consistent() {
+    let base = "\
+.units mm
+.default sigma=5.8e4
+Gp 0 0 0 10 6 0 0.035 nx=5 ny=3
+n1 x=2 y=3 z=0.5
+n2 x=2 y=3 z=0
+e1 n1 n2 w=0.2 h=0.035
+.external n1 n2 p1
+.freq fmin=1 fmax=1 ndec=1
+.end
+";
+    // Case-insensitive plane reference on .hole.
+    parse(&base.replacen(".end", ".hole gp 1 1 3 3\n.end", 1)).unwrap();
+
+    // Duplicate G names (case-insensitive) are refused in either G form.
+    let err = parse(
+        ".units mm\n.default sigma=5.8e4\nGp 0 0 0 10 6 0 0.035 nx=5 ny=3\ngp 20 20 0 30 26 0 0.035 nx=5 ny=3\n.end\n",
+    )
+    .unwrap_err();
+    assert!(err.message.contains("duplicate ground plane name"), "{err}");
+    let err = parse(
+        ".units mm\n.default sigma=5.8e4\nGp x1=0 y1=0 z1=0 x2=10 y2=0 z2=0 x3=10 y3=6 z3=0 thick=0.035 seg1=5 seg2=3\nGp x1=0 y1=0 z1=0 x2=10 y2=0 z2=0 x3=10 y3=6 z3=0 thick=0.035 seg1=5 seg2=3\n.end\n",
+    )
+    .unwrap_err();
+    assert!(err.message.contains("duplicate ground plane name"), "{err}");
+
+    // Duplicate explicit .external labels (case-insensitive) are refused.
+    let err = parse(&base.replacen(".end", ".external n1 n2 P1\n.end", 1)).unwrap_err();
+    assert!(
+        err.message.contains("duplicate .external label 'P1'"),
+        "{err}"
+    );
+}
+
+#[test]
+fn hole_and_contact_directives_validate_rects_on_their_own_line() {
+    let base = "\
+.units mm
+.default sigma=5.8e4
+Gp 0 0 0 10 6 0 0.035 nx=5 ny=3
+.freq fmin=1 fmax=1 ndec=1
+n1 x=1 y=1 z=0.5
+n2 x=1 y=1 z=0
+e1 n1 n2 w=0.1 h=0.01
+.external n1 n2
+";
+    for directive in [".hole", ".contact"] {
+        let err = parse(&format!("{base}{directive} Gp 2 3 2 5\n.end\n")).unwrap_err();
+        assert_eq!(err.line, 9, "{directive}: {err}");
+        assert!(err.message.contains("degenerate"), "{directive}: {err}");
+    }
+    // Off-plane .hole warns on the .hole line and still parses.
+    let (_, warnings) = parse_reporting(&format!("{base}.hole Gp 40 40 50 50\n.end\n")).unwrap();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0].line, 9);
+    assert!(
+        warnings[0].message.contains("outside ground plane"),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn plane_thickness_must_be_positive_and_extent_z_allows_ulps() {
+    let err = parse(".units mm\n.default sigma=5.8e4\nGp x1=0 y1=0 z1=0 x2=10 y2=0 z2=0 x3=10 y3=6 z3=0 thick=-0.035 seg1=5 seg2=3\n.end\n")
+        .unwrap_err();
+    assert!(err.message.contains("needs thick > 0"), "{err}");
+
+    // A 1-ulp z difference on extent-form z1/z2 is still flat.
+    parse(".units m\n.default sigma=5.8e4\nGp 0 0 0 0.01 0.006 1e-18 0.000035 sigma=5.8e4 nx=5 ny=3\n.freq fmin=1 fmax=1 ndec=1\nn1 x=0 y=0 z=0\nn2 x=0 y=0 z=0.001\ne1 n1 n2 w=0.001 h=0.001\n.external n1 n2\n.end\n").unwrap();
 }
