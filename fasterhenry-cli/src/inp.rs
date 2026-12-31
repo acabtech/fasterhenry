@@ -1894,6 +1894,9 @@ impl DeckBuilder {
         factor: f64,
         number: usize,
     ) -> Result<(), ParseError> {
+        if self.unit.is_none() {
+            return Err(err(number, ".hole before .units (lengths need a unit)"));
+        }
         if tokens.len() != 6 {
             return Err(err(number, "expected .hole G<name> x1 y1 x2 y2"));
         }
@@ -1934,6 +1937,9 @@ impl DeckBuilder {
         factor: f64,
         number: usize,
     ) -> Result<(), ParseError> {
+        if self.unit.is_none() {
+            return Err(err(number, ".contact before .units (lengths need a unit)"));
+        }
         if tokens.len() < 6 {
             return Err(err(
                 number,

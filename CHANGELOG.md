@@ -18,6 +18,16 @@ enforces this over every published document.
 
 ## [Unreleased]
 
+### Fixed
+
+- `.hole` and `.contact` now enforce the before-`.units` guard every other
+  length-bearing construct has (`G`, `N`, `E`, `.default`), closing the
+  last directives that could in principle scale coordinates by the
+  unitless fallback factor of 1 m (issue #11). Strict decks that put them
+  before `.units` were already rejected on their ground-plane line and
+  still are; `--fasthenry-compat` decks still read them as metres with a
+  warning.
+
 ## [0.2.2] - 2026-12-30
 
 ### Added

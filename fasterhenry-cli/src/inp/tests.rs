@@ -630,6 +630,97 @@ e1 n1 n2 w=0.2 h=0.035
 }
 
 #[test]
+fn hole_and_contact_before_units_are_rejected_strict() {
+    // A `.hole`/`.contact` names a plane that must already exist, and the
+    // ground-plane line itself is length-bearing, so this deck is
+    // rejected on the `Gp` line. The per-directive guards keep `.hole`
+    // and `.contact` from reading a unitless factor should a plane ever
+    // become reachable without one.
+    for statement in [".hole Gp 4.9 2.9 5.1 3.1", ".contact Gp 6 2 8 3"] {
+        let deck = format!(
+            "\
+Gp 0 0 0 10 6 0 0.035 nx=5 ny=3
+{statement}
+.units mm
+n1 x=1 y=0 z=0
+n2 x=9 y=0 z=0
+e1 n1 n2 w=0.2 h=0.035
+.external n1 n2
+.freq fmin=1 fmax=1 ndec=1
+.end
+"
+        );
+        let error = parse(&deck).unwrap_err();
+        assert_eq!(error.line, 1);
+        assert!(error.message.contains("before .units"), "{error}");
+    }
+}
+
+#[test]
+fn hole_and_contact_before_units_stay_metres_in_compat() {
+    // The before-`.units` guards must not fire under compat: the plane
+    // line has already said metres, so the hole and contact after it are
+    // read in metres with no further warning. (The `title` first line is
+    // the compat-mode title, as FastHenry's is.)
+    let text = "\
+title
+Gp 0 0 0 10 6 0 0.035 nx=5 ny=3
+.hole Gp 4.9 2.9 5.1 3.1
+n1 x=1 y=0 z=0
+n2 x=9 y=0 z=0
+e1 n1 n2 w=0.2 h=0.035
+.external n1 n2
+.freq fmin=1 fmax=1 ndec=1
+.end
+";
+    let (deck, warnings) =
+        parse_with_options_reporting(text, COMPAT).unwrap_or_else(|error| panic!("{error}"));
+    // Exactly one unit warning, on the plane line: the hole after it is
+    // read under the metres that line set, with no second warning — and
+    // no before-`.units` rejection. (Compat also defaults the plane's and
+    // the segment's conductivity to copper; those warnings are unrelated.)
+    let unit_warnings: Vec<_> = warnings
+        .iter()
+        .filter(|warning| warning.message.contains(".units"))
+        .collect();
+    assert_eq!(unit_warnings.len(), 1, "{warnings:?}");
+    assert_eq!(unit_warnings[0].line, 2);
+    assert!(
+        unit_warnings[0]
+            .message
+            .contains("no .units directive before this line"),
+        "{warnings:?}"
+    );
+    // The hole was applied in metres: 15 cells minus the holed one, 22
+    // bars minus its 4 incident, plus the declared segment.
+    assert_eq!(deck.geometry.nodes().len(), 14);
+    assert_eq!(deck.geometry.segment_count(), 18 + 1);
+
+    let text = "\
+title
+Gp 0 0 0 10 6 0 0.035 nx=5 ny=3
+.contact Gp 6 2 8 3
+n1 x=1 y=0 z=0
+n2 x=9 y=0 z=0
+e1 n1 n2 w=0.2 h=0.035
+.external n1 n2
+.freq fmin=1 fmax=1 ndec=1
+.end
+";
+    let (deck, warnings) =
+        parse_with_options_reporting(text, COMPAT).unwrap_or_else(|error| panic!("{error}"));
+    let unit_warnings: Vec<_> = warnings
+        .iter()
+        .filter(|warning| warning.message.contains(".units"))
+        .collect();
+    assert_eq!(unit_warnings.len(), 1, "{warnings:?}");
+    assert_eq!(unit_warnings[0].line, 2);
+    // The contact was applied in metres: it grades the 5 × 3 background
+    // mesh finer than its 15 cells.
+    assert!(deck.geometry.nodes().len() > 15);
+}
+
+#[test]
 fn contact_regions_grade_the_plane_mesh() {
     let deck = parse_ok(
         "\
