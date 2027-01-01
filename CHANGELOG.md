@@ -20,6 +20,11 @@ enforces this over every published document.
 
 ### Fixed
 
+- The `.couples` `all` keyword now folds case like the directive itself, so
+  `.couples ALL` and `.couples All` enable all-pairs coupling instead of
+  naming a group literally called `ALL` (issue #12). Group names remain
+  case-sensitive, and a group named `ALL` stays addressable as an operand
+  (`.couples ALL right`).
 - `.hole` and `.contact` now enforce the before-`.units` guard every other
   length-bearing construct has (`G`, `N`, `E`, `.default`), closing the
   last directives that could in principle scale coordinates by the

@@ -1837,7 +1837,8 @@ impl DeckBuilder {
     }
 
     /// `.couples all | .couples <group> <group> …` — which segment groups
-    /// couple; the two forms cannot be mixed in one deck.
+    /// couple; the two forms cannot be mixed in one deck. `all` is compared
+    /// case-insensitively, so it is reserved in the first operand slot.
     fn apply_couples(&mut self, tokens: &[&str], number: usize) -> Result<(), ParseError> {
         if tokens.len() < 2 {
             return Err(err(
@@ -1854,7 +1855,9 @@ impl DeckBuilder {
                 ),
             )
         };
-        if tokens[1] == "all" {
+        // `all` is a directive keyword, so it is case-folded like the
+        // directive itself; group names stay case-sensitive.
+        if tokens[1].eq_ignore_ascii_case("all") {
             if tokens.len() != 2 {
                 return Err(err(
                     number,

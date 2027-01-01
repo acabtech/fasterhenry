@@ -736,12 +736,30 @@ eb nb1 nb2 group=right
 /// The three deck states of the knob: absent and `.couples all` are the same
 /// all-pairs assembly, bit for bit; a declared clique is too; only an
 /// undeclared pair is truncated.
+///
+/// `.couples ALL` / `.couples All` enable all-pairs coupling rather than
+/// naming a group literally called `ALL`.
+///
+/// That makes `all` a reserved word in the first operand slot; a group named
+/// `ALL` is still addressable in any later slot.
 #[test]
-fn couples_all_keyword_is_exact_case_so_group_all_can_be_named() {
-    let deck = two_trace_deck(".couples ALL").replace("group=left", "group=ALL");
-    let parsed = read_inputs_from_text(&deck).expect(".couples ALL names group ALL");
+fn couples_all_keyword_is_case_insensitive() {
+    for spelling in [
+        ".couples all",
+        ".couples ALL",
+        ".couples All",
+        ".couples aLL",
+    ] {
+        let parsed = read_inputs_from_text(&two_trace_deck(spelling)).expect("deck parses");
+        assert!(
+            parsed.coupling.is_all_pairs(),
+            "'{spelling}' must mean all-pairs"
+        );
+    }
+    let deck = two_trace_deck(".couples right ALL").replace("group=left", "group=ALL");
+    let parsed = read_inputs_from_text(&deck).expect(".couples right ALL names group ALL");
     assert!(!parsed.coupling.is_all_pairs());
-    assert!(!parsed.coupling.couples("ALL", "right"));
+    assert!(parsed.coupling.couples("ALL", "right"));
 }
 
 #[test]
